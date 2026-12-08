@@ -1,0 +1,1279 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="前田運送">
+<meta name="theme-color" content="#15202B">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>前田運送 運行アプリ</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&display=swap">
+<style>
+/* Layout: 上に「ドライバー画面／管理画面」の切替。ドライバーはスマホ幅の1列＋下タブ、管理は左メニュー＋表 */
+:root{
+  --bg:#EEF1F4; --surface:#FFFFFF; --sunk:#F6F8FA; --ink:#15202B; --muted:#5A6776; --line:#D6DDE4;
+  --accent:#D9581A; --accent-ink:#FFFFFF; --accent-soft:#FCE9DE;
+  --ok:#1C7F47; --ok-soft:#DDF2E5; --warn:#9A6411; --warn-soft:#FBEFD6; --bad:#B9302A; --bad-soft:#F9E0DE;
+  --info:#225C9C; --info-soft:#DEE9F6;
+  --font:"BIZ UDPGothic","Hiragino Sans","Yu Gothic UI","Meiryo",system-ui,sans-serif;
+  --r:12px;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0E141A; --surface:#17202A; --sunk:#121A22; --ink:#E6ECF1; --muted:#97A5B3; --line:#2A3642;
+  --accent:#F0874A; --accent-ink:#1A0E06; --accent-soft:#3A2416;
+  --ok:#47C27F; --ok-soft:#163424; --warn:#E3AE4A; --warn-soft:#3A2E14; --bad:#F07368; --bad-soft:#3C1C1A;
+  --info:#77AEEA; --info-soft:#18293C; color-scheme:dark }}
+:root[data-theme="dark"]{
+  --bg:#0E141A; --surface:#17202A; --sunk:#121A22; --ink:#E6ECF1; --muted:#97A5B3; --line:#2A3642;
+  --accent:#F0874A; --accent-ink:#1A0E06; --accent-soft:#3A2416;
+  --ok:#47C27F; --ok-soft:#163424; --warn:#E3AE4A; --warn-soft:#3A2E14; --bad:#F07368; --bad-soft:#3C1C1A;
+  --info:#77AEEA; --info-soft:#18293C; color-scheme:dark }
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:var(--font);font-size:15px;line-height:1.55;font-variant-numeric:tabular-nums}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.wrap{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:12px 0}
+.switch{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;max-width:1200px;margin:0 auto 12px}
+.switch .note{font-size:12px;color:var(--muted)}
+.seg{display:inline-flex;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:3px}
+.seg button{border:0;background:none;padding:7px 14px;border-radius:999px;font-weight:700;color:var(--muted)}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
+.tag-demo{font-size:11px;font-weight:700;letter-spacing:.06em;background:var(--warn-soft);color:var(--warn);padding:3px 8px;border-radius:6px}
+
+/* ===== ドライバー（スマホ） ===== */
+.phone{max-width:430px;margin:0 auto;background:var(--sunk);min-height:calc(100vh - 80px);display:flex;flex-direction:column;position:relative;overflow-x:clip}
+.screen{flex:1;display:flex;flex-direction:column;background:var(--bg);position:relative;z-index:1}
+.phone.can-back{touch-action:pan-y}
+.phone.swiping{user-select:none;-webkit-user-select:none}
+.phone.swiping .screen{box-shadow:-10px 0 28px rgba(15,25,35,.22)}
+.swipe-hint{position:absolute;left:14px;top:96px;z-index:0;font-weight:700;color:var(--muted);display:flex;align-items:center;gap:4px;opacity:var(--sw-o,0)}
+.swipe-hint b{font-size:26px;line-height:1}
+@media (min-width:700px){.phone{border:1px solid var(--line);border-radius:28px;overflow:clip;min-height:820px;box-shadow:0 10px 40px rgba(20,32,43,.12);margin-bottom:24px}}
+.p-head{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--surface);border-bottom:1px solid var(--line);padding:12px 16px;display:flex;align-items:center;gap:10px}
+.p-head h1{font-size:18px;margin:0;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.p-head .back{border:0;background:var(--sunk);border-radius:10px;width:40px;height:40px;font-size:20px;line-height:1}
+.p-head select{border:1px solid var(--line);background:var(--sunk);border-radius:8px;padding:6px 8px;font-size:13px}
+.p-body{flex:1;padding:14px 14px 24px;display:flex;flex-direction:column;gap:14px}
+.tabs{position:sticky;bottom:0;z-index:5;display:grid;grid-template-columns:repeat(4,1fr);background:var(--surface);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom,0px)}
+.tabs button{border:0;background:none;padding:9px 4px 10px;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:12px;font-weight:700;color:var(--muted)}
+.tabs button svg{width:24px;height:24px}
+.tabs button[aria-current="page"]{color:var(--accent)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:14px}
+.k{font-size:12px;color:var(--muted);letter-spacing:.04em}
+.big{font-size:30px;font-weight:700;line-height:1.1}
+.row{display:flex;align-items:center;gap:10px}
+.between{justify-content:space-between}
+.stack{display:flex;flex-direction:column;gap:8px}
+.bar{height:10px;border-radius:99px;background:var(--sunk);overflow:hidden;border:1px solid var(--line)}
+.bar i{display:block;height:100%;background:var(--ok);border-radius:99px}
+.pill{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:700;padding:3px 9px;border-radius:99px;white-space:nowrap}
+.p-ok{background:var(--ok-soft);color:var(--ok)} .p-warn{background:var(--warn-soft);color:var(--warn)}
+.p-bad{background:var(--bad-soft);color:var(--bad)} .p-info{background:var(--info-soft);color:var(--info)}
+.p-muted{background:var(--sunk);color:var(--muted);border:1px solid var(--line)}
+.p-acc{background:var(--accent-soft);color:var(--accent)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--line);background:var(--surface);border-radius:12px;padding:12px 14px;font-weight:700;min-height:48px;text-decoration:none;color:var(--ink)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.btn.ok{background:var(--ok);border-color:var(--ok);color:var(--surface)}
+.btn.block{width:100%}
+.btn[disabled]{opacity:.45;cursor:not-allowed}
+.btn svg{width:20px;height:20px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.next{border:2px solid var(--accent)}
+.next .dest{font-size:20px;font-weight:700;line-height:1.3}
+.addr{color:var(--muted);font-size:14px}
+.alert{display:flex;gap:10px;align-items:flex-start;background:var(--bad-soft);color:var(--bad);border-radius:10px;padding:10px 12px;font-size:14px;font-weight:700}
+.alert svg{width:22px;height:22px;flex:none}
+button.alert{border:2px solid var(--bad);width:100%;text-align:left}
+.alert .ma{font-size:19px;line-height:1.35}
+.alert .ma small{display:block;font-size:12px;font-weight:400;line-height:1.3;margin-bottom:4px}
+.stop.mrow{grid-template-columns:minmax(0,1fr) auto}
+.stop.mrow .wt{max-width:46%;display:flex;flex-direction:column;align-items:flex-end}
+.stop.mrow .wt .pill{margin-bottom:2px}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{border:1px solid var(--line);background:var(--surface);border-radius:99px;padding:7px 14px;font-weight:700;font-size:14px;color:var(--muted)}
+.chip[aria-pressed="true"]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.stop{display:grid;grid-template-columns:34px 1fr auto;gap:10px;align-items:start;text-align:left;width:100%;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:12px}
+.stop.flat{border:0;border-top:1px solid var(--line);border-radius:0;padding:12px 0 2px;background:transparent}
+.stop .no{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-weight:700;background:var(--sunk);border:1px solid var(--line)}
+.stop.is-next .no{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.stop.is-done{opacity:.62}
+.stop.is-done .no{background:var(--ok);color:var(--surface);border-color:var(--ok)}
+.stop .nm{font-weight:700;font-size:16px;line-height:1.35}
+.stop .meta{font-size:13px;color:var(--muted)}
+.stop .wt{text-align:right;font-weight:700}
+.stop .wt small{display:block;font-weight:400;color:var(--muted);font-size:12px}
+.section-t{font-size:13px;font-weight:700;color:var(--muted);letter-spacing:.06em;margin:4px 2px -4px}
+.items{border:1px solid var(--line);border-radius:var(--r);background:var(--surface);overflow:hidden}
+.items .oh{display:flex;justify-content:space-between;gap:8px;padding:9px 12px;background:var(--sunk);border-bottom:1px solid var(--line);font-size:13px;color:var(--muted)}
+.it{display:grid;grid-template-columns:22px 1fr auto;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line);align-items:start}
+.it:last-child{border-bottom:0}
+.it .ln{font-size:12px;color:var(--muted);padding-top:2px}
+.it .pn{font-weight:700}
+.it .spec{font-size:12px;color:var(--muted)}
+.it .q{text-align:right;font-weight:700;font-size:17px;white-space:nowrap}
+.it .q small{display:block;font-size:12px;color:var(--muted);font-weight:400}
+.tel{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tel b{font-size:17px;letter-spacing:.02em;user-select:all}
+.fixbar{position:sticky;bottom:0;background:linear-gradient(to top,var(--bg) 70%,transparent);padding:12px 0 4px;margin-top:auto}
+label.f{display:flex;flex-direction:column;gap:6px;font-weight:700;font-size:14px}
+label.f small{font-weight:400;color:var(--muted)}
+.inp{border:1px solid var(--line);background:var(--surface);border-radius:10px;padding:12px;font-size:17px;width:100%}
+textarea.inp{min-height:96px;font-size:15px}
+.opt{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.opt.three{grid-template-columns:repeat(3,1fr)}
+.opt button{border:1px solid var(--line);background:var(--surface);border-radius:10px;padding:12px 6px;font-weight:700}
+.opt button[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+.calc{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.calc div{background:var(--sunk);border:1px solid var(--line);border-radius:10px;padding:10px}
+.calc b{font-size:22px;display:block}
+.sign{width:100%;height:170px;border:2px dashed var(--line);border-radius:12px;background:var(--surface);touch-action:none;display:block}
+.photo{display:grid;place-items:center;min-height:120px;border:2px dashed var(--line);border-radius:12px;color:var(--muted);text-align:center;cursor:pointer;overflow:hidden;background:var(--surface)}
+.photo img{width:100%;max-height:220px;object-fit:cover}
+.photo input{position:absolute;opacity:0;width:1px;height:1px}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tile{display:flex;flex-direction:column;gap:6px;align-items:flex-start;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:14px;min-height:104px}
+.tile svg{width:28px;height:28px;color:var(--accent)}
+.tile b{font-size:16px}
+.tile span{font-size:12px;color:var(--muted)}
+.log{display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);font-size:14px}
+.log:last-child{border-bottom:0}
+#me-wrap select{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:5px 8px;font-size:13px;font-weight:700}
+.chat{padding:0;overflow:hidden;display:flex;flex-direction:column}
+.chat-h{display:flex;justify-content:space-between;align-items:center;padding:12px 14px;border-bottom:1px solid var(--line)}
+.chat-list{max-height:360px;min-height:240px;overflow-y:auto;padding:12px 14px;display:flex;flex-direction:column;gap:10px;background:var(--sunk)}
+.msg{max-width:84%;display:flex;flex-direction:column;gap:3px;align-items:flex-start}
+.msg .who{font-size:12px;color:var(--muted)}
+.msg .bub{background:var(--surface);border:1px solid var(--line);border-radius:4px 14px 14px 14px;padding:8px 12px;font-size:15px;white-space:pre-wrap;word-break:break-word}
+.msg.from-admin .bub{border-color:var(--info);background:var(--info-soft)}
+.msg.mine{align-self:flex-end;align-items:flex-end}
+.msg.mine .bub{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);border-radius:14px 4px 14px 14px}
+.new-badge{display:inline-flex;align-items:center;gap:6px;border:0;background:var(--bad);color:var(--surface);font-weight:700;font-size:12px;padding:4px 10px 4px 8px;border-radius:99px}
+.new-badge i{width:8px;height:8px;border-radius:50%;background:var(--surface);animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.7)}}
+.new-line{display:flex;align-items:center;gap:8px;color:var(--bad);font-size:12px;font-weight:700}
+.new-line::before,.new-line::after{content:"";flex:1;height:1px;background:var(--bad);opacity:.5}
+.chat-quick{display:flex;gap:6px;overflow-x:auto;padding:10px 14px 0}
+.chat-quick .chip{flex:none;padding:6px 12px;font-size:13px}
+.chat-in{display:flex;gap:8px;padding:10px 14px 14px;align-items:flex-end}
+.chat-in textarea{flex:1;min-width:0;resize:none;height:48px;border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--surface);font-size:16px}
+.toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-weight:700;font-size:14px;z-index:50;max-width:calc(100% - 32px)}
+
+/* ===== 管理（PC） ===== */
+.admin{max-width:1200px;margin:0 auto 24px;display:grid;grid-template-columns:210px minmax(0,1fr);gap:16px;align-items:start}
+.side{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:10px;position:sticky;top:12px;display:flex;flex-direction:column;gap:2px}
+.side .brand{font-weight:700;padding:8px 10px 12px;border-bottom:1px solid var(--line);margin-bottom:6px}
+.side button{border:0;background:none;text-align:left;padding:10px;border-radius:8px;font-weight:700;color:var(--muted);display:flex;justify-content:space-between;align-items:center;gap:6px}
+.side button[aria-current="page"]{background:var(--accent-soft);color:var(--accent)}
+.main{display:flex;flex-direction:column;gap:14px;min-width:0}
+.main h2{margin:0;font-size:22px}
+.dcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+.dcard{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:12px;display:flex;flex-direction:column;gap:8px}
+.tblwrap{overflow-x:auto;background:var(--surface);border:1px solid var(--line);border-radius:var(--r)}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;white-space:nowrap}
+th{font-size:12px;color:var(--muted);font-weight:700;background:var(--sunk);position:sticky;top:0}
+td.num,th.num{text-align:right}
+tr:last-child td{border-bottom:0}
+td .sub{display:block;font-size:12px;color:var(--muted);white-space:normal;max-width:280px}
+td select{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:6px 8px}
+td select.unassigned{border-color:var(--bad);color:var(--bad)}
+.fgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+.fgrid label.f .inp,.lines .inp{font-size:15px;padding:10px}
+.lines{display:flex;flex-direction:column;gap:8px}
+.line{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) auto;gap:8px;align-items:end}
+.line .x{border:1px solid var(--line);background:var(--surface);border-radius:10px;width:42px;height:42px;font-size:18px;color:var(--muted)}
+@media (max-width:640px){.line{grid-template-columns:1fr 1fr 1fr auto}.line label:first-child{grid-column:1 / -1}}
+.req{color:var(--bad);font-weight:700}
+.mini{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:5px 10px;font-size:12px;font-weight:700;color:var(--muted)}
+.mini.danger{border-color:var(--bad);color:var(--bad);background:var(--bad-soft)}
+.drop{border:2px dashed var(--line);border-radius:var(--r);background:var(--surface);padding:28px;text-align:center;display:flex;flex-direction:column;gap:10px;align-items:center}
+.drop.over{border-color:var(--accent);background:var(--accent-soft)}
+.checks{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:6px;font-size:13px}
+.checks span{display:flex;gap:6px;align-items:center}
+.ok-t{color:var(--ok);font-weight:700} .bad-t{color:var(--bad);font-weight:700}
+@media (max-width:860px){
+  .admin{grid-template-columns:minmax(0,1fr)}
+  .side{position:static;flex-direction:row;overflow-x:auto;padding:6px}
+  .side .brand{display:none}
+  .side button{white-space:nowrap}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+/* カメラ画面 */
+.scan{position:fixed;inset:0;background:#000;z-index:20;display:flex;flex-direction:column;overflow:hidden}
+.scan #view{position:absolute;left:0;top:0;width:100%;height:100%;display:block;background:#000}
+.scan[hidden]{display:none}
+.scan video{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover}
+.guide{position:absolute;left:50%;top:38%;transform:translate(-50%,-50%);width:88%;aspect-ratio:1.69;border:3px solid rgba(255,255,255,.9);border-radius:10px;box-shadow:0 0 0 9999px rgba(0,0,0,.45)}
+.guide.hit{border-color:#47C27F}
+.guide .tl{position:absolute;left:2%;top:2%;width:52%;height:13%;border:2px dashed rgba(255,200,120,.9);border-radius:4px}
+.guide .br{position:absolute;right:1%;bottom:3%;width:13%;height:22%;border:2px dashed rgba(255,200,120,.9);border-radius:4px}
+.guide span{position:absolute;font-size:11px;color:#fff;background:rgba(0,0,0,.55);padding:1px 5px;border-radius:4px;white-space:nowrap}
+.scan .topbar{position:relative;z-index:2;display:flex;justify-content:space-between;align-items:center;padding:calc(env(safe-area-inset-top) + 10px) 14px 10px;color:#fff}
+.scan .topbar button{background:rgba(0,0,0,.5);color:#fff;border:1px solid rgba(255,255,255,.4);border-radius:10px;padding:8px 14px;font-weight:700}
+.scan .hint{position:absolute;left:0;right:0;top:calc(38% + 28vw + 12px);text-align:center;color:#fff;font-weight:700;text-shadow:0 1px 3px #000;z-index:2}
+.readout{position:absolute;left:0;right:0;top:calc(38% + 28vw + 40px);text-align:center;color:#ffd9b8;font-size:12px;text-shadow:0 1px 2px #000;z-index:2}
+.result{position:absolute;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom) + 12px);z-index:2;background:var(--surface);color:var(--ink);border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:6px;border:3px solid transparent}
+.result.ok{border-color:var(--ok)} .result.bad{border-color:var(--bad)} .result.warn{border-color:var(--warn)}
+.result .t{font-size:20px;font-weight:700}
+.result .row .btn{flex:1}
+.flash{position:absolute;inset:0;z-index:1;pointer-events:none;opacity:0;transition:opacity .25s}
+.flash.ok{background:rgba(71,194,127,.35);opacity:1} .flash.bad{background:rgba(240,115,104,.4);opacity:1}
+
+/* 積み込みの照合（ラベル照合） */
+.p-warn{background:var(--warn-soft);color:var(--warn)}
+.lc-tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--sunk);border:1px solid var(--line);border-radius:14px;padding:4px}
+.lc-tabs button{border:0;background:transparent;border-radius:10px;min-height:48px;font-size:17px;font-weight:700;color:var(--muted);display:flex;align-items:center;justify-content:center;gap:8px}
+.lc-tabs button small{font-size:12px;font-weight:400}
+.lc-tabs button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
+.lc-o .oh{display:block;color:var(--ink);font-size:14px}
+.lc-o .oh b{font-size:16px}
+.lc-o .oh .dest{font-weight:700}
+.lc-ln{display:grid;grid-template-columns:30px 1fr auto;gap:8px;padding:10px 12px;border:0;border-bottom:1px solid var(--line);align-items:center;width:100%;background:var(--surface);text-align:left}
+.lc-ln:last-child{border-bottom:0}
+.lc-ln .no{width:28px;height:28px;border-radius:6px;background:var(--ink);color:var(--bg);display:grid;place-items:center;font-weight:700}
+.lc-ln .pn{font-weight:700}
+.lc-ln .q{text-align:right;font-weight:700;font-size:17px;white-space:nowrap}
+.lc-ln .q small{display:block;font-size:12px;font-weight:400;color:var(--muted)}
+.lc-ln.done{background:var(--ok-soft)} .lc-ln.over{background:var(--bad-soft)} .lc-ln.part{background:var(--warn-soft)}
+.lc-man{display:flex;gap:6px;align-items:center;padding:0 12px 10px 50px;border-bottom:1px solid var(--line)}
+.lc-man input{width:80px;border:1px solid var(--line);border-radius:8px;padding:6px 8px;background:var(--surface);font-size:16px}
+.lc-man.done{background:var(--ok-soft)} .lc-man.over{background:var(--bad-soft)} .lc-man.part{background:var(--warn-soft)}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <div class="switch">
+    <div class="seg" role="group" aria-label="画面の切替">
+      <button id="sw-driver" aria-pressed="true">子：ドライバー（スマホ）</button>
+      <button id="sw-admin" aria-pressed="false">親：管理（PC）</button>
+    </div>
+    <span class="row" style="flex-wrap:wrap"><span id="me-wrap"></span><span class="tag-demo" id="data-tag">試作・ダミーデータ</span><span class="note" id="data-note">押しても本番には何も送られません</span></span>
+  </div>
+  <div id="app"></div>
+</div>
+<div id="toast" class="toast" hidden></div>
+
+<div class="scan" id="scan" hidden>
+  <video id="video" playsinline muted autoplay></video>
+  <canvas id="view"></canvas>
+  <div class="flash" id="flash"></div>
+  <div class="topbar"><button id="close-scan">閉じる</button><span id="scan-count"></span><button id="undo-scan">1つ戻す</button></div>
+  <div class="guide" id="guide"><div class="tl"><span style="left:0;top:-20px">受注番号と行番号（添付用はバーコード）</span></div><div class="br"><span style="right:0;bottom:-20px">入数</span></div></div>
+  <div class="hint" id="hint">ラベルか、添付用のバーコードを枠に合わせてください</div>
+  <div class="readout" id="readout"></div>
+  <div class="result" id="result" hidden></div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
+<script src="ocr.js?v=1"></script>
+<script src="label.js?v=1"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+<script src="firebase-config.js?v=1"></script>
+<script src="cloud.js?v=1"></script>
+<script>
+(() => {
+// 試作のダミーデータは 11/25 の想定。本物のCSVを取り込んだら、本当の今日の日付で動く（useRealDates）
+let TODAY = '2026-11-25', TOMORROW = '2026-11-26';
+const DOW = ['日','月','火','水','木','金','土'];
+const fmtDate = d => { const t = new Date(d + 'T00:00:00'); return `${t.getMonth()+1}/${t.getDate()}(${DOW[t.getDay()]})`; };
+const CL = () => !!(window.Cloud && window.Cloud.on);   // Firebaseにログインして動いているか
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const kg = n => (Math.round(n * 10) / 10).toLocaleString('ja-JP', {minimumFractionDigits:1, maximumFractionDigits:1});
+const now = () => { const d = new Date(); return `${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`; };
+
+const I = {
+  home:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></svg>',
+  list:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>',
+  rec:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>',
+  nav:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l18-8-8 18-2-8-8-2z"/></svg>',
+  phone:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>',
+  check:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+  out:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17h2l1-5h9l2 5h4"/><circle cx="7.5" cy="17.5" r="1.8"/><circle cx="17.5" cy="17.5" r="1.8"/><path d="M15 12V7h3l3 4"/></svg>',
+  fuel:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16"/><path d="M3 21h12"/><path d="M14 9h2a2 2 0 0 1 2 2v5a1.5 1.5 0 0 0 3 0V8l-3-3"/><path d="M7 7h4"/></svg>',
+  warn:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/></svg>',
+  scan:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2"/><path d="M8 8v8M11 8v8M14 8v8M17 8v8"/></svg>',
+  oil:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3s6 7 6 11a6 6 0 0 1-12 0c0-4 6-11 6-11z"/></svg>',
+};
+
+/* ---------- ダミーデータ（現行アプリの項目どおり。中身は架空） ---------- */
+const S = {
+  view:'driver', me:'d1',
+  d:{tab:'home', date:TODAY, screen:null, form:{}, loadTab:'deliver', lopen:null, lconfirm:false},
+  loads:{}, loadStats:{},
+  a:{page:'board', date:TODAY, driver:'all'},
+  drivers:[
+    {id:'d1', name:'山田 一郎', vehicle:'1155', license:'2028-09-15', role:'ドライバー'},
+    {id:'d2', name:'佐藤 健', vehicle:'1162', license:'2026-08-14', role:'ドライバー'},
+    {id:'d3', name:'鈴木 誠', vehicle:'1170', license:'2027-03-02', role:'ドライバー'},
+  ],
+  staff:[{name:'前田 管理', role:'管理者'},{name:'本部 担当', role:'管理者'}],
+  vehicles:[{no:'1155', meter:216480, oil:'2026-08-27'},{no:'1162', meter:143902, oil:'2026-10-02'},{no:'1170', meter:98211, oil:'2026-06-18'}],
+  items:[], rollcalls:[], fuels:[], reports:[], maint:[],
+  chatDraft:'', demoIn:0,
+  lastRead:{d1:3, d2:5, d3:4, admin:5},
+  chat:[
+    {from:'admin', t:'11/25 07:02', text:'おはようございます。南海板金さんの第2倉庫、今日から搬入口が北側に変わってます。'},
+    {from:'d2', t:'11/25 07:15', text:'了解しました'},
+    {from:'d1', t:'11/25 07:18', text:'了解です。北側から入ります'},
+    {from:'d3', t:'11/25 09:22', text:'八尾鋼板さん完了しました。次向かいます'},
+    {from:'admin', t:'11/25 10:05', text:'明日の吹田と東大阪の2軒、まだ担当が決まってないので午後に割り振ります。'},
+  ],
+};
+const seeds = [
+  ['d1','done','410233','北港建材センター','西村邸 新築','大阪府大阪市此花区北港見本1-4-2','','06-0000-1201','納品','田中様','112300101',[['軒先水切 35×65(90°)',1820,12,6.57],['棟包24',1808,21,34.25],['隅巴24',600,5,2.72]]],
+  ['d1','done','410587','株式会社 南海板金 第2倉庫','パークヒルズ西 改修','大阪府大阪市港区見本町5-18','南海板金本社前','06-0000-3600','納品','大西様','112300114',[['軒先水切 35×65(135°)',1820,38,22.83],['ケラバ水切70',1820,18,27.33],['捨板水切18',1820,3,3.72],['平板914',10000,2,53.89],['換気棟 VTS-200',1980,3,5.36]]],
+  ['d1','','410771','東和ルーフ工業','宮本工務店様分','大阪府大阪市大正区見本3-9-11','','06-0000-4410','納品','豊田様','112300120',[['谷板（本谷）ハゼ付き',1820,6,14.68],['差し棟70',1820,40,24.04]]],
+  ['d1','','411002','堺みなと資材','松尾邸 葺き替え','大阪府堺市西区見本町2-14','現場直送','072-000-5521','納品','浅野様','112300131',[['寄棟巴 4.0寸勾配',600,3,1.9],['軒先出隅コーナー 4寸',300,5,1.2],['棟包',1820,10,16.3]]],
+  ['d1','','411240','中津スチール建材','新大阪ビル 屋上','大阪府大阪市淀川区見本4-1-30','','06-0000-7788','宵積','田中様','112300140',[['ケラバ捨て谷 35×60×15',1820,15,9.82],['壁止まり（右）',250,1,0.4]]],
+  ['d1','','411318','西淀川 板金加工所','返品分','大阪府大阪市西淀川区見本1-22-6','','06-0000-2290','引取','中川様','112300152',[['軒先水切 余剰分',1820,4,2.2]]],
+  ['d2','','412001','吹田ルーフ商会','千里台 新築','大阪府吹田市見本台2-3-8','','06-0000-6120','納品','高橋様','112300160',[['棟包24',1808,12,19.6],['ケラバ水切70',1820,8,12.1]]],
+  ['d2','','412045','豊中建装','岡町マンション','大阪府豊中市見本町7-1','','06-0000-6833','納品','森様','112300171',[['平板914',6000,4,64.6]]],
+  ['d2','','412090','茨木資材センター','山手邸','大阪府茨木市見本1-15','','072-000-6402','宵積','村上様','112300180',[['谷板（本谷）',1820,5,12.2],['換気棟 VTS-100',1980,1,1.8]]],
+  ['d3','done','413010','八尾鋼板','久宝寺 工場','大阪府八尾市見本4-2-2','','072-000-9015','納品','石井様','112300190',[['波板 0.35',3030,30,96.0]]],
+  ['d3','','413044','東大阪ルーフ','布施 店舗改修','大阪府東大阪市見本1-8','','06-0000-7240','納品','藤田様','112300195',[['軒先水切 35×65',1820,20,11.0],['棟包24',1808,6,9.8]]],
+];
+const tmr = [
+  ['d1','410233','北港建材センター','東邸 新築','大阪府大阪市此花区北港見本1-4-2','','06-0000-1201','納品','田中様','112300301',[['棟包24',1808,14,22.8],['隅巴24',600,4,2.2]]],
+  ['d1','411002','堺みなと資材','松尾邸 葺き替え（2回目）','大阪府堺市西区見本町2-14','現場直送','072-000-5521','宵積','浅野様','112300310',[['平板914',6000,3,48.4]]],
+  ['',  '412001','吹田ルーフ商会','千里台 新築','大阪府吹田市見本台2-3-8','','06-0000-6120','納品','高橋様','112300322',[['軒先水切 35×65(90°)',1820,16,8.8]]],
+  ['',  '413044','東大阪ルーフ','布施 店舗改修','大阪府東大阪市見本1-8','','06-0000-7240','宵積','藤田様','112300330',[['ケラバ水切70',1820,10,15.2]]],
+];
+const doneTimes = ['08:42','09:55','09:20'];
+let dt = 0;
+seeds.forEach(([drv,st,code,dest,site,a1,a2,tel,kind,by,order,its]) => {
+  const t = st === 'done' ? doneTimes[dt++] : '';
+  its.forEach(([p,len,q,w],i) => S.items.push({id:`46352-${order}-${i+1}`, date:TODAY, order, line:i+1, dest, code, site, by, addr1:a1, addr2:a2, tel, kind, thick:'0.35', color:i%2?'シルバー':'ブラック', product:p, len, qty:q, kg:w, driver:drv, status:st==='done'?'完了':'配送中', doneAt:t}));
+});
+tmr.forEach(([drv,code,dest,site,a1,a2,tel,kind,by,order,its]) => its.forEach(([p,len,q,w],i) => S.items.push({id:`46352-${order}-${i+1}`, date:TOMORROW, order, line:i+1, dest, code, site, by, addr1:a1, addr2:a2, tel, kind, thick:'0.35', color:'ブラック', product:p, len, qty:q, kg:w, driver:drv, status:'配送中', doneAt:''})));
+/* 点呼・給油のダミー履歴（約40日分。日曜は休み） */
+(function genHistory(){
+  const rc = [], fu = [], pad = n => String(n).padStart(2,'0');
+  const base = {d1:{v:'1155', m:207800}, d2:{v:'1162', m:136500}, d3:{v:'1170', m:91200}};
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (const id of ['d1','d2','d3']){
+    let m = base[id].m, since = 0, lastFuel = m; const v = base[id].v;
+    for (let d = new Date('2026-10-15T00:00:00'); d < new Date(TODAY + 'T00:00:00'); d.setDate(d.getDate() + 1)){
+      if (d.getDay() === 0) continue;
+      const ds = `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+      rc.push({date:`${ds} 06:${pad(5 + Math.floor(rnd()*40))}`, driver:id, vehicle:v, kind:'出庫', alc:'', alcPhoto:true, health:'良好', check: rnd() < 0.04 ? '要整備' : '良好', meter:m});
+      m += 150 + Math.floor(rnd()*120);
+      rc.push({date:`${ds} ${14 + Math.floor(rnd()*3)}:${pad(Math.floor(rnd()*60))}`, driver:id, vehicle:v, kind:'帰庫', alc:'', alcPhoto:true, health: rnd() < 0.03 ? '不調あり' : '良好', check:'', meter:m});
+      if (++since >= 5){ fu.push({date:`${ds} 12:${pad(Math.floor(rnd()*60))}`, driver:id, vehicle:v, meter:m, prev:lastFuel, liters:Math.round((m - lastFuel) / (5.2 + rnd()*0.6))}); lastFuel = m; since = 0; }
+    }
+    S.vehicles.find(x => x.no === v).meter = m;
+    if (id !== 'd2') rc.push({date:`${TODAY} ${id === 'd1' ? '06:18' : '06:40'}`, driver:id, vehicle:v, kind:'出庫', alc:'', alcPhoto:true, health:'良好', check:'良好', meter:m});
+  }
+  S.rollcalls = rc.sort((a,b) => b.date.localeCompare(a.date));
+  S.fuels = fu.sort((a,b) => b.date.localeCompare(a.date));
+})();
+
+/* ---------- 点検・整備 ----------
+   オイル交換：12,000kmごと（交換時のODOメーターから数える）
+   エレメント交換：オイル交換2回に1回（＝24,000kmごと）。記録はオイル交換の中の「エレメントも交換した」で行う
+   バッテリー点検・タイヤ空気圧点検：1ヶ月に1回、グリスアップ：2ヶ月に1回（前回から期間が過ぎたら、記録するまでアラート） */
+const MAINT = [
+  {k:'oil', name:'オイル交換', alert:'オイル交換！！', km:12000},
+  {k:'element', name:'エレメント交換', alert:'エレメント交換', km:24000, inOil:true},  // 一覧には出さず、オイル交換の中で記録する
+  {k:'battery', name:'バッテリー点検', alert:'バッテリー点検', months:1},
+  {k:'tire', name:'タイヤ空気圧点検', alert:'タイヤ空気圧点検', months:1},
+  {k:'grease', name:'グリスアップ', alert:'グリスアップ', months:2},
+];
+const pad2 = n => String(n).padStart(2,'0');
+function addMonths(ds, n){ const d = new Date(ds.slice(0,10) + 'T00:00:00'), day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + n); d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); return `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}`; }
+// その車両の今のメーター（車両台帳・点呼・給油のうち一番大きい数字）
+function curMeter(no){ return Math.max(S.vehicles.find(x => x.no === no)?.meter || 0, ...S.rollcalls.filter(r => r.vehicle === no && r.meter).map(r => Number(r.meter)), ...S.fuels.filter(r => r.vehicle === no).map(r => Number(r.meter)), ...S.maint.filter(r => r.vehicle === no && r.meter).map(r => Number(r.meter))); }
+// エレメントは、オイル交換と一緒に替えた記録（element:true）も数える
+function lastMaint(no, k){ return S.maint.filter(m => m.vehicle === no && (m.kind === k || (k === 'element' && m.element))).sort((a,b) => b.date.localeCompare(a.date))[0] || null; }
+function maintState(no, def){
+  const last = lastMaint(no, def.k);
+  if (!last) return {due:!CL(), last, text:'記録がありません'};   // 本番は最初の記録を入れるまで出さない
+  if (def.km){
+    const used = curMeter(no) - Number(last.meter || 0), left = def.km - used;
+    return {due: left <= 0, last, used, left, text: left <= 0 ? `前回から ${used.toLocaleString()}km 走行` : `あと ${left.toLocaleString()}km`};
+  }
+  const next = addMonths(last.date, def.months), days = Math.round((new Date(next + 'T00:00:00') - new Date(TODAY + 'T00:00:00')) / 864e5);
+  return {due: days <= 0, last, next, days, text: days <= 0 ? `${fmtDate(next)}から未実施` : `あと${days}日（${fmtDate(next)}まで）`};
+}
+const MAINT_LIST = MAINT.filter(d => !d.inOil);
+// 記録は1年6ヶ月分残す（それより古いものは消す。配送データ・点呼・給油・報告・チャットも同じ）
+let KEEP_FROM = addMonths(TODAY, -18);
+function pruneMaint(){ S.maint = S.maint.filter(r => r.date.slice(0,10) >= KEEP_FROM).sort((a,b) => b.date.localeCompare(a.date)); }  // 画面に並べる項目（エレメントはオイル交換の中）
+const maintDue = no => no ? MAINT.map(d => ({...d, st: maintState(no, d)})).filter(x => x.st.due) : [];
+(function seedMaint(){
+  const add = (no, driver, kind, date, back, extra = {}) => S.maint.push({date, vehicle:no, driver, kind, meter: back == null ? null : curMeter(no) - back, result:'良好', memo:'', ...extra});
+  // 1155：オイル交換の時期が過ぎていて、エレメントも2周期目。タイヤ空気圧も1ヶ月を過ぎている
+  add('1155','d1','oil','2026-08-27 15:10', 12350, {element:false});
+  add('1155','d1','oil','2026-05-20 15:30', 24400, {element:true});
+  add('1155','d1','battery','2026-11-04 07:00', null);
+  add('1155','d1','tire','2026-10-20 06:50', null);
+  add('1155','d1','grease','2026-10-01 16:00', null);
+  // 1162：すべてOK
+  add('1162','d2','oil','2026-10-02 15:00', 5200, {element:true});
+  add('1162','d2','battery','2026-11-18 06:55', null);
+  add('1162','d2','tire','2026-11-18 06:56', null);
+  add('1162','d2','grease','2026-10-10 16:20', null);
+  // 1170：オイルはあと少し。バッテリー点検とグリスアップが期限切れ
+  add('1170','d3','oil','2026-06-18 15:40', 11300, {element:true});
+  add('1170','d3','battery','2026-10-22 07:05', null);
+  add('1170','d3','tire','2026-11-15 07:00', null);
+  add('1170','d3','grease','2026-09-20 16:10', null);
+  // それより前の記録（約2年半分のダミー。1年6ヶ月より前は pruneMaint で消える）
+  let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const NOTE = {battery:['液量 少し減り','端子に白い粉→清掃'], tire:['右前 補充','左後 補充','後輪 少し低め→補充'], grease:['']};
+  for (const [no, driver] of [['1155','d1'],['1162','d2'],['1170','d3']]){
+    for (const k of ['battery','tire','grease']){
+      const step = k === 'grease' ? 2 : 1;
+      let d = S.maint.filter(r => r.vehicle === no && r.kind === k).map(r => r.date).sort()[0].slice(0,10);
+      for (let i = 0; i < 30 / step; i++){
+        d = addMonths(d, -step);
+        const ng = k !== 'grease' && rnd() < 0.12, n = NOTE[k];
+        S.maint.push({date:`${d} 0${6 + Math.floor(rnd()*3)}:${pad2(Math.floor(rnd()*60))}`, vehicle:no, driver, kind:k, meter:null, result: ng ? '要対応' : '良好', memo: ng ? n[Math.floor(rnd()*n.length)] : ''});
+      }
+    }
+    const o = S.maint.filter(r => r.vehicle === no && r.kind === 'oil').sort((a,b) => a.date.localeCompare(b.date))[0];
+    let d = o.date.slice(0,10), m = o.meter, el = !o.element;
+    for (let i = 0; i < 12; i++){
+      d = addMonths(d, -(2 + Math.floor(rnd()*2))); m -= 11500 + Math.floor(rnd()*600);
+      S.maint.push({date:`${d} 15:${pad2(Math.floor(rnd()*60))}`, vehicle:no, driver, kind:'oil', meter:m, element:el, result:'良好', memo:''});
+      el = !el;
+    }
+  }
+  pruneMaint();
+})();
+
+/* ---------- 集計 ---------- */
+const drv = id => S.drivers.find(d => d.id === id);
+const licenseState = d => { if (!d.license) return null; const diff = (new Date(d.license) - new Date(TODAY)) / 864e5; return diff < 0 ? 'expired' : diff < 60 ? 'soon' : 'ok'; };
+function stopsOf(date, driverId){
+  const map = new Map();
+  S.items.filter(it => it.date === date && (driverId === undefined || it.driver === driverId)).forEach(it => {
+    const key = stopKey(it);
+    if (!map.has(key)) map.set(key, {key, date:it.date, code:it.code, dest:it.dest, addr1:it.addr1, addr2:it.addr2, tel:it.tel, kind:it.kind, area:it.area||'', driver:it.driver, items:[]});
+    const s = map.get(key); s.items.push(it); if (!s.tel && it.tel) s.tel = it.tel;
+  });
+  return [...map.values()].map(s => {
+    const orders = [...new Set(s.items.map(i=>i.order))];
+    const sites = [...new Set(s.items.map(i=>i.site).filter(Boolean))];
+    const times = s.items.map(i=>i.doneAt).filter(Boolean).sort();
+    const names = [...new Set(s.items.map(i=>i.dest))].sort((a,b)=>a.length-b.length);
+    let common = names.reduce((p, n) => { let i = 0; while (i < p.length && p[i] === n[i]) i++; return p.slice(0, i); }, names[0]).trim();
+    if (common.length < 4) common = names[0];
+    return {...s, dest: common, orders, site: sites.length > 1 ? `${sites[0]} ほか${sites.length-1}件` : (sites[0] || ''),
+      kg:s.items.reduce((a,b)=>a+Number(b.kg||0),0), done:s.items.every(i=>i.status==='完了'), doneAt:times.at(-1) || ''};
+  });
+}
+// 1軒＝同じ日・同じ担当・同じ会社（株式会社〇〇）・同じ住所。担当者名や「〇〇様」が違っても1軒。
+// 会社名が同じでも住所が違う店舗（〇〇店・〇〇倉庫が別の場所）は別の1軒。
+const CORP = /株式会社|\(株\)|有限会社|\(有\)|合同会社/;
+function companyOf(name){
+  const t = String(name || '').normalize('NFKC').trim().split(/\s+/);
+  for (let i = 0; i < t.length; i++){
+    const m = t[i].match(CORP); if (!m) continue;
+    if (m.index === 0){
+      if (i > 0) return t.slice(0, i).join('') + m[0];
+      const rest = (t[i].slice(m[0].length) || t[1] || '').replace(/\(.*$/, '');
+      return m[0] + rest;
+    }
+    return t.slice(0, i).join('') + t[i].slice(0, m.index + m[0].length);
+  }
+  return '';
+}
+function stopKey(it){ const a = (it.addr1 || '').normalize('NFKC').replace(/\s/g, ''); return `${it.date}|${it.kind === '宵積' ? '宵積' : '納品'}|${it.driver ?? it.driverName ?? ''}|${companyOf(it.dest)}|${a || it.dest}`; }
+const orderStops = list => { const done = list.filter(s=>s.done), open = list.filter(s=>!s.done); return [...open, ...done]; };
+function progress(date, id){ const st = stopsOf(date, id); const d = st.filter(s=>s.done); return {total:st.length, done:d.length, kgLeft:st.filter(s=>!s.done).reduce((a,s)=>a+s.kg,0), kgAll:st.reduce((a,s)=>a+s.kg,0)}; }
+const mapUrl = s => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(s.addr1)}`;
+const kindPill = k => k === '宵積' ? '<span class="pill p-info">宵積</span>' : k === '引取' ? '<span class="pill p-acc">引取</span>' : /直送/.test(k||'') ? '<span class="pill p-muted">直送</span>' : '';
+
+/* ---------- 積み込みの照合（ラベル照合） ----------
+   納品＝今日の納期で、送り区分が宵積・引取以外（宵積の分は前の晩に積んで照合済み。引取は積み込まない）
+   宵積＝明日の納期で、送り区分が宵積（今夜積む分）
+   運行アプリで振り分けた担当（item.driver）が、そのまま照合の対象になる */
+const LOADTAB = {deliver:'納品', yoizumi:'宵積'};
+const isYoi = it => it.kind === '宵積';
+function loadRows(tab = S.d.loadTab, me = S.me){
+  return S.items.filter(it => it.driver === me && (tab === 'yoizumi' ? it.date === TOMORROW && isYoi(it) : it.date === TODAY && !isYoi(it) && it.kind !== '引取'));
+}
+const loadKey = (tab = S.d.loadTab, me = S.me) => `${tab === 'yoizumi' ? TOMORROW : TODAY}|${me}|${tab}`;
+const loadScans = (tab, me) => (S.loads[loadKey(tab, me)] ||= []);
+function saveLoads(){ if (CL()){ Cloud.saveLoad(loadKey()); try { localStorage.setItem('mu.loadstats', JSON.stringify(S.loadStats)); } catch(e){} return; } try { localStorage.setItem('mu.loads', JSON.stringify({loads:S.loads, stats:S.loadStats})); } catch(e){} }
+try { const v = JSON.parse(localStorage.getItem('mu.loads') || '{}'); S.loads = v.loads || {}; S.loadStats = v.stats || {}; } catch(e){}
+// 対象にない荷物を読んだときの言い方
+function loadMiss(r){
+  const same = S.items.filter(it => it.order === r.order);
+  if (!same.length) return `データにない受注番号です（${r.order}）`;
+  const it = same.find(x => x.line === r.line);
+  if (!it) return `行${r.line} はこの受注番号の伝票にありません`;
+  if (it.driver === S.me){
+    const tab = it.date === TOMORROW && isYoi(it) ? 'yoizumi' : it.date === TODAY && !isYoi(it) ? 'deliver' : null;
+    if (tab && tab !== S.d.loadTab) return `${LOADTAB[tab]}の荷物です（上の「${LOADTAB[tab]}」に切り替えて読んでください）`;
+    if (it.date === TODAY && isYoi(it)) return '今日の宵積の荷物です（昨夜の積み込みで照合する分）';
+  }
+  return `この便の荷物ではありません（${fmtDate(it.date)}・${it.driver ? (drv(it.driver)?.name || '担当なし') : '担当なし'}）`;
+}
+LabelCheck.attach({ rows: () => S.items, current: () => loadRows(), scans: () => loadScans(), save: saveLoads, refresh: () => render(), stats: () => S.loadStats, missMsg: loadMiss });
+function loadProgress(tab, me = S.me){ const rows = loadRows(tab, me), t = tallyOf(tab, me); return {done: rows.filter(r => LabelCheck.stateOf(r, t) === 'done').length, total: rows.length}; }
+function tallyOf(tab, me){ const t = {}; for (const s of loadScans(tab, me)){ const k = `${s.order}-${s.line}`; if (s.att) t['att:' + k] = 1; else t[k] = (t[k] || 0) + s.qty; } return t; }
+
+function toast(msg){ const t = document.getElementById('toast'); t.textContent = msg; t.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(()=>t.hidden = true, 2400); }
+
+/* =================== ドライバー画面 =================== */
+function dHome(){
+  const me = drv(S.me), p = progress(TODAY, S.me);
+  const rc = S.rollcalls.filter(r => r.driver === S.me && r.date.startsWith(TODAY));
+  const out = rc.find(r=>r.kind==='出庫'), back = rc.find(r=>r.kind==='帰庫');
+  const lic = licenseState(me);
+  return `
+  ${lic==='expired' ? `<div class="alert">${I.warn}<div>免許証の有効期限が切れています（${esc(me.license.replace(/-/g,'/'))}）。管理者に連絡してください。</div></div>` : ''}
+  ${maintAlerts(me.vehicle)}
+  <div class="card stack">
+    <div class="row between"><span class="k">${fmtDate(TODAY)}　車両 ${esc(me.vehicle||'未登録')}</span>
+      ${out ? `<span class="pill p-ok">${I.check.replace('<svg','<svg width="14" height="14"')}出庫点呼 ${out.date.slice(11)}</span>` : `<span class="pill p-bad">出庫点呼まだ</span>`}</div>
+    <div class="row between" style="align-items:flex-end">
+      <div><div style="font-size:17px;font-weight:700">今日の配達</div><div class="big">${p.done}<span style="font-size:18px;color:var(--muted)"> / ${p.total}軒</span></div></div>
+      <div style="text-align:right"><div class="k">残りの重さ</div><div style="font-size:22px;font-weight:700">${kg(p.kgLeft)}<small style="font-size:13px;color:var(--muted)"> kg</small></div></div>
+    </div>
+    <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="${p.total}" aria-valuenow="${p.done}"><i style="width:${p.total? p.done/p.total*100 : 0}%"></i></div>
+  </div>
+  ${yoizumiCard()}
+  ${!out ? `<button class="btn primary block" data-act="form" data-kind="出庫">${I.out}出庫点呼をする</button>` : ''}
+  ${chatBox(S.me)}`;
+}
+// ホーム：点検・整備の期限が来ているものを、記録するまで出し続ける
+function maintAlerts(no){
+  const due = maintDue(no); if (!due.length) return '';
+  return `<button class="alert" data-act="maint" aria-label="点検・整備のお知らせ ${due.length}件。タップして記録">${I.warn}<div style="flex:1;min-width:0">
+    ${due.map(d => `<div class="ma">${esc(d.alert)}<small>${esc(d.st.text)}</small></div>`).join('')}
+    <div style="font-weight:400;font-size:12px;margin-top:4px">車両 ${esc(no)}・タップして「点検・整備」で記録</div></div></button>`;
+}
+// ホーム：今夜積む宵積（明日の納期・送り区分が宵積）の行き先
+function yoizumiCard(){
+  const ys = orderStops(stopsOf(TOMORROW, S.me).filter(s => s.kind === '宵積'));
+  const total = ys.reduce((a,s)=>a+s.kg,0);
+  return `
+  <div class="card stack yz">
+    <div style="font-size:17px;font-weight:700">宵積み ${fmtDate(TOMORROW)} 納期</div>
+    ${ys.length ? ys.map((s,i) => `
+      <button class="stop flat" data-act="stop" data-key="${esc(s.key)}">
+        <span class="no">${i+1}</span>
+        <span style="min-width:0">
+          <span class="nm">${esc(s.dest)}</span>
+          <span class="meta" style="display:block">${esc(s.addr1.replace(/^大阪府/,''))}</span>
+          <span class="row" style="gap:6px;margin-top:4px;flex-wrap:wrap">${kindPill(s.kind)}<span class="meta">${s.orders.length > 1 ? `伝票${s.orders.length}件　` : ''}${esc(s.site)}</span></span>
+        </span>
+        <span class="wt">${kg(s.kg)}<small>kg・${s.items.length}品目</small></span>
+      </button>`).join('') : '<div class="k" style="padding:6px 0">今夜の宵積はありません</div>'}
+  </div>`;
+}
+const QUICK = ['了解しました','今から向かいます','少し遅れます','完了しました','電話ください'];
+const firstUnread = id => { const from = S.lastRead[id] ?? 0; const i = S.chat.findIndex((m,j) => j >= from && m.from !== id); return i; };
+const unreadOf = id => S.chat.slice(S.lastRead[id] ?? 0).filter(m => m.from !== id).length;
+function readChat(id){ if (!unreadOf(id)) return; S.lastRead[id] = S.chat.length; if (CL()) Cloud.markRead(id); document.querySelector('.new-badge')?.remove(); }
+const DEMO_IN = [
+  {from:'admin', text:'【至急】東和ルーフさん、受付が14時で閉まるそうです。先に回れますか？'},
+  {from:'d2', text:'豊中建装さん、荷下ろし場所が分からないので誰か知ってたら教えてください'},
+  {from:'admin', text:'明日の吹田は山田さんにお願いします。'},
+];
+const whoName = f => f === 'admin' ? '管理' : (drv(f)?.name ?? f);
+function chatBox(meId, tall){
+  return `
+  <section class="card chat" aria-label="連絡チャット">
+    <div class="chat-h"><span class="row" style="gap:8px">${unreadOf(meId) ? `<button class="new-badge" data-act="readchat" aria-label="新着メッセージ ${unreadOf(meId)}件"><i></i>新着 ${unreadOf(meId)}件</button>` : ''}<b>連絡チャット</b></span><span class="pill p-muted">全員</span></div>
+    <div class="chat-list" ${tall?'style="max-height:60vh;min-height:360px"':''}>
+      ${S.chat.map((m,i) => `${i === firstUnread(meId) ? '<div class="new-line"><span>ここから新着</span></div>' : ''}<div class="msg ${m.from===meId?'mine':''} ${m.from==='admin'?'from-admin':''}">
+        <span class="who">${m.from===meId?'':esc(m.name || whoName(m.from))+'　'}${esc(m.t)}</span>
+        <span class="bub">${esc(m.text)}</span></div>`).join('') || '<div class="k" style="text-align:center;margin:auto">まだメッセージはありません</div>'}
+    </div>
+    <div class="chat-quick" role="group" aria-label="定型文">${QUICK.map(q=>`<button class="chip" data-act="quick" data-text="${esc(q)}">${esc(q)}</button>`).join('')}</div>
+    <div class="chat-in"><textarea id="chat-in" rows="1" placeholder="メッセージを入力" aria-label="メッセージ">${esc(S.chatDraft)}</textarea><button class="btn primary" data-act="sendchat">送信</button></div>
+  </section>`;
+}
+function dStops(){
+  S.d.date = TODAY;
+  // 納品＝今日の納期の分すべて（昨夜積んだ今日の宵積も今日届けるのでここ）
+  // 宵積＝明日の納期で、送り区分が「宵積」の分だけ（今夜積み込む）
+  const isY = s => s.kind === '宵積';
+  const deliver = orderStops(stopsOf(TODAY, S.me));
+  const yTmr = orderStops(stopsOf(TOMORROW, S.me).filter(isY));
+  const isYTab = S.d.kindTab === 'yoizumi';
+  const list = isYTab ? yTmr : deliver;
+  const firstOpen = isYTab ? -1 : list.findIndex(s=>!s.done);
+  return `
+  <div class="row between">
+    <div class="chips" role="group" aria-label="納品と宵積の切替">
+      <button class="chip" aria-pressed="${!isYTab}" data-act="dkind" data-k="deliver">納品 ${deliver.length}</button>
+      <button class="chip" aria-pressed="${isYTab}" data-act="dkind" data-k="yoizumi">宵積 ${yTmr.length}</button>
+    </div>
+    <span class="k">${list.length}軒・${kg(list.reduce((a,s)=>a+s.kg,0))}kg</span>
+  </div>
+  ${list.length ? list.map((s,i) => `
+    <button class="stop ${s.done?'is-done':''} ${i===firstOpen && S.d.date===TODAY?'is-next':''}" data-act="stop" data-key="${esc(s.key)}">
+      <span class="no">${s.done ? I.check.replace('<svg','<svg width="18" height="18"') : i+1}</span>
+      <span style="min-width:0">
+        <span class="nm">${esc(s.dest)}</span>
+        <span class="meta" style="display:block">${esc(s.addr1.replace(/^大阪府/,''))}</span>
+        <span class="row" style="gap:6px;margin-top:4px;flex-wrap:wrap">${s.done?`<span class="pill p-ok">完了 ${esc(s.doneAt)}</span>`:''}${kindPill(s.kind)}${s.items.some(i=>i.manual)?'<span class="pill p-acc">手入力</span>':''}<span class="meta">${s.orders.length > 1 ? `伝票${s.orders.length}件　` : ''}${esc(s.site)}</span></span>
+      </span>
+      <span class="wt">${kg(s.kg)}<small>kg・${s.items.length}品目</small></span>
+    </button>`).join('') : `<div class="card" style="text-align:center;color:var(--muted)">${S.d.kindTab==='yoizumi' ? '宵積の届け先はありません' : '納品の届け先はまだありません'}</div>`}`;
+}
+function dStopDetail(key){
+  const s = stopsOf(S.d.date).find(x=>x.key===key) || stopsOf(TODAY).find(x=>x.key===key) || stopsOf(TOMORROW).find(x=>x.key===key);
+  if (!s) return '<div class="card">見つかりません</div>';
+  return `
+  <div class="card stack">
+    <div class="row between"><span class="k">送り先コード ${esc(s.code)}${s.area?`　方面 ${esc(s.area)}`:''}　伝票 ${s.orders.length}件</span>${s.done?`<span class="pill p-ok">完了 ${esc(s.doneAt)}</span>`:'<span class="pill p-muted">配送中</span>'}</div>
+    <div style="font-size:21px;font-weight:700;line-height:1.3">${esc(s.dest)}</div>
+    <div class="addr">${esc(s.addr1)}${s.addr2?`<br>${esc(s.addr2)}`:''}</div>
+    <div class="row" style="gap:6px;flex-wrap:wrap">${kindPill(s.kind)}<span class="k">品目 ${s.items.length}・合計 <b style="color:var(--ink)">${kg(s.kg)} kg</b></span></div>
+    ${s.tel ? `<div class="tel"><span class="k">電話</span><b>${esc(s.tel)}</b><button class="btn" style="min-height:36px;padding:6px 10px" data-act="copy" data-text="${esc(s.tel)}">コピー</button></div>` : '<div class="k">電話番号の登録なし</div>'}
+    <div class="grid2">
+      <a class="btn primary" href="${mapUrl(s)}" target="_blank" rel="noopener">${I.nav}ナビ開始</a>
+      ${s.tel ? `<a class="btn" href="tel:${esc(s.tel.replace(/-/g,''))}">${I.phone}電話する</a>` : `<span class="btn" aria-disabled="true" style="opacity:.45">${I.phone}電話なし</span>`}
+    </div>
+  </div>
+  ${s.orders.map(o => { const its = s.items.filter(i=>i.order===o); const f0 = its[0]; return `
+  <div class="items">
+    <div class="oh"><span>受注 ${esc(o)}${f0.dest!==s.dest?`・${esc(f0.dest.replace(s.dest,'').trim() || f0.dest)}`:''}${f0.site?`・${esc(f0.site)}`:''}${f0.by?`・${esc(f0.by)}`:''}</span><span>${kg(its.reduce((a,b)=>a+Number(b.kg||0),0))} kg</span></div>
+    ${its.map(it => `<div class="it"><span class="ln">${it.line}</span><span><span class="pn">${esc(it.product)}</span><span class="spec" style="display:block">${[it.color, it.thick, it.len?`長さ ${Number(it.len).toLocaleString()}mm`:''].filter(Boolean).map(esc).join('・')}</span></span><span class="q">${Number(it.qty).toLocaleString()}<small>${kg(it.kg)}kg</small></span></div>`).join('')}
+  </div>`; }).join('')}
+  <div class="fixbar">${s.done ? `<button class="btn block" data-act="undo" data-key="${esc(s.key)}">完了を取り消す</button>` : `<button class="btn ok block" data-act="complete" data-key="${esc(s.key)}">${I.check}配達完了を報告</button>`}</div>`;
+}
+function dComplete(key){
+  const s = stopsOf(S.d.date).find(x=>x.key===key) || stopsOf(TODAY).find(x=>x.key===key);
+  const f = S.d.form;
+  return `
+  <div class="card"><div class="k">届け先</div><b style="font-size:17px">${esc(s.dest)}</b><div class="k">${s.items.length}品目・${kg(s.kg)}kg</div></div>
+  <div class="f" style="display:flex;flex-direction:column;gap:8px;font-weight:700;font-size:14px">
+    <label for="f-time">完了時刻 <small class="k" style="font-weight:400">押し忘れたときは実際に届けた時刻に直す</small></label>
+    <input class="inp" id="f-time" type="time" value="${esc(f.time ?? now())}" style="font-size:22px;font-weight:700">  </div>
+  <label class="f">完了写真 <small>荷を置いた場所が分かるように1枚</small>
+    <span class="photo" style="position:relative">${f.photo ? `<img src="${f.photo}" alt="完了写真">` : `<span>タップして写真を撮る・選ぶ</span>`}<input id="photo-in" type="file" accept="image/*" capture="environment"></span>
+  </label>
+  <div class="f" style="display:flex;flex-direction:column;gap:6px;font-weight:700;font-size:14px">
+    <div class="row between">受領サイン <button class="chip" data-act="clearsign" style="padding:4px 10px;font-size:12px">書き直す</button></div>
+    <canvas id="sign" class="sign" aria-label="受領サイン欄"></canvas>
+    <small class="k" style="font-weight:400">受け取った人に指でサインしてもらう（写真もサインも任意）</small>
+  </div>
+  <div class="fixbar"><button id="do-complete" class="btn ok block" data-act="docomplete" data-key="${esc(key)}">${I.check}完了にする</button></div>`;
+}
+function dRecords(){
+  const mine = [...S.rollcalls.filter(r=>r.driver===S.me).map(r=>({t:r.date, a:`${r.kind}点呼`, b:`アルコール ${r.alcPhoto?'写真あり':(r.alc||'—')}・${r.health}`})),
+                ...S.fuels.filter(r=>r.driver===S.me).map(r=>({t:r.date, a:'給油', b:`${r.liters}L・${(Math.round((r.meter-r.prev)/r.liters*100)/100).toFixed(2)} km/L`})),
+                ...S.reports.filter(r=>r.driver===S.me).map(r=>({t:r.date, a:r.type, b:r.place})),
+                ...S.maint.filter(r=>r.driver===S.me).map(r=>({t:r.date, a:maintName(r), b:maintNote(r)}))].sort((x,y)=>y.t.localeCompare(x.t)).slice(0,8);
+  const due = maintDue(drv(S.me).vehicle).length;
+  return `
+  <div class="tiles">
+    <button class="tile" data-act="form" data-kind="出庫">${I.out}<b>出庫点呼</b><span>アルコール・体調・日常点検</span></button>
+    <button class="tile" data-act="form" data-kind="帰庫">${I.out}<b>帰庫点呼</b><span>メーターと体調</span></button>
+    <button class="tile" data-act="form" data-kind="給油">${I.fuel}<b>給油</b><span>燃費は自動で計算</span></button>
+    <button class="tile" data-act="form" data-kind="報告">${I.warn}<b>事故・ヒヤリ報告</b><span>写真つきで送る</span></button>
+    <button class="tile" data-act="maint" ${due?'style="border-color:var(--bad)"':''}>${I.oil}<b>点検・整備</b>${due ? `<span class="pill p-bad">期限が来ている ${due}件</span>` : '<span>オイル・バッテリー・タイヤなど</span>'}</button>
+  </div>
+  <div class="section-t">最近の記録</div>
+  <div class="card" style="padding:4px 14px">${mine.map(m=>`<div class="log"><span><b>${esc(m.a)}</b><br><span class="k">${esc(m.b)}</span></span><span class="k" style="text-align:right">${esc(m.t.slice(5).replace('-','/'))}</span></div>`).join('') || '<div class="log">まだありません</div>'}</div>`;
+}
+function dForm(kind){
+  const me = drv(S.me), v = S.vehicles.find(x=>x.no===me.vehicle) || {no:'', meter:0}, f = S.d.form;
+  const opt = (name, vals) => `<div class="opt ${vals.length===3?'three':''}" role="group">${vals.map(x=>`<button type="button" aria-pressed="${f[name]===x}" data-act="opt" data-name="${name}" data-val="${esc(x)}">${esc(x)}</button>`).join('')}</div>`;
+  if (kind === '給油'){
+    const last = S.fuels.filter(r=>r.vehicle===me.vehicle).sort((a,b)=>b.date.localeCompare(a.date))[0];
+    const prev = last ? last.meter : v.meter;
+    const dist = f.meter ? f.meter - prev : null, eff = dist && f.liters ? dist / f.liters : null;
+    return `
+    <label class="f">給油時のメーター <small>前回 ${prev.toLocaleString()} km</small><input class="inp" id="f-meter" inputmode="numeric" placeholder="例 ${(prev+1150).toLocaleString()}" value="${f.meter??''}"></label>
+    <label class="f">給油量（L）<input class="inp" id="f-liters" inputmode="decimal" placeholder="例 190" value="${f.liters??''}"></label>
+    <div class="calc"><div><span class="k">走った距離</span><b id="c-dist">${dist>0? dist.toLocaleString() : '—'}</b><span class="k">km</span></div><div><span class="k">燃費</span><b id="c-eff">${eff>0? eff.toFixed(2) : '—'}</b><span class="k">km/L</span></div></div>
+    <div class="fixbar"><button class="btn primary block" data-act="save" data-kind="給油">保存する</button></div>`;
+  }
+  if (kind === '報告'){
+    return `
+    <label class="f">種類${opt('type',['事故','ヒヤリハット','トラブル'])}</label>
+    <label class="f">場所 <input class="inp" id="f-place" placeholder="例 港区見本町 交差点" value="${esc(f.place??'')}"></label>
+    <label class="f">何があったか <textarea class="inp" id="f-body" placeholder="例 バック時に電柱と接触しそうになった">${esc(f.body??'')}</textarea></label>
+    <label class="f">写真 <span class="photo" style="position:relative">${f.photo ? `<img src="${f.photo}" alt="報告の写真">` : `<span>タップして写真を撮る・選ぶ</span>`}<input id="photo-in" type="file" accept="image/*" capture="environment"></span></label>
+    <div class="fixbar"><button class="btn primary block" data-act="save" data-kind="報告">送信する</button></div>`;
+  }
+  return `
+  <div class="card row between"><span><span class="k">車両</span><br><b>${esc(me.vehicle)}</b></span><span style="text-align:right"><span class="k">ドライバー</span><br><b>${esc(me.name)}</b></span></div>
+  <label class="f">アルコール検知器の写真 <small>数値が写るように1枚</small>
+    <span class="photo" style="position:relative">${f.photo ? `<img src="${f.photo}" alt="アルコール検知器の写真">` : `<span>タップして写真を撮る・選ぶ</span>`}<input id="photo-in" type="file" accept="image/*" capture="environment"></span>
+  </label>
+  <label class="f">健康・睡眠状態${opt('health',['良好','不調あり'])}</label>
+  ${kind==='出庫' ? `<label class="f">日常点検の結果${opt('check',['良好','要整備'])}</label>` : ''}
+  ${(() => { const lb = kind === '出庫' ? lastBack(me.vehicle) : null; return `<label class="f">${kind}時のメーター（km）${lb ? `<small>前回の帰庫（${esc(lb.date.slice(5,10).replace('-','/'))}）の数値を自動で入れています</small>` : ''}<input class="inp" id="f-meter" inputmode="numeric" placeholder="例 ${v.meter.toLocaleString()}" value="${f.meter??''}"></label>`; })()}
+  <div class="fixbar"><button class="btn primary block" data-act="save" data-kind="${kind}">${kind}点呼を記録</button></div>`;
+}
+const maintName = r => r.kind === 'oil' && r.element ? 'オイル＋エレメント交換' : (MAINT.find(d => d.k === r.kind)?.name ?? r.kind);
+const maintNote = r => [r.meter ? `ODO ${Number(r.meter).toLocaleString()} km` : '', r.result && r.result !== '良好' ? r.result : (r.meter ? '' : '良好'), r.memo].filter(Boolean).join('・');
+function dMaint(){
+  const no = drv(S.me).vehicle;
+  if (!no) return '<div class="card">担当の車両が登録されていません</div>';
+  const all = S.maint.filter(r => r.vehicle === no), hist = all.slice(0, 5);
+  return `
+  <div class="card row between"><span><span class="k">車両</span><br><b>${esc(no)}</b></span><span style="text-align:right"><span class="k">今のメーター</span><br><b>${curMeter(no).toLocaleString()} km</b></span></div>
+  ${MAINT_LIST.map(d => { const st = maintState(no, d), el = d.k === 'oil' ? maintState(no, MAINT[1]) : null, due = st.due || el?.due; return `
+    <button class="stop mrow" data-act="mform" data-k="${d.k}">
+      <span style="min-width:0"><span class="nm">${esc(d.name)}</span>
+        <span class="meta" style="display:block">${d.km ? `${d.km.toLocaleString()}kmごと` : `${d.months}ヶ月に1回`}</span>
+        <span class="meta" style="display:block">前回 ${st.last ? `${fmtDate(st.last.date.slice(0,10))}${st.last.meter ? `・${Number(st.last.meter).toLocaleString()}km` : ''}` : 'なし'}</span>
+        ${el ? `<span class="meta" style="display:block">エレメント（オイル交換2回に1回）：${el.due ? '<b class="bad-t">交換の時期</b>' : esc(el.text)}</span>` : ''}</span>
+      <span class="wt">${due ? `<span class="pill p-bad">${d.km ? '交換！！' : '点検！！'}</span>` : '<span class="pill p-ok">OK</span>'}<small>${esc(st.due || !el?.due ? st.text : 'エレメントの交換時期')}</small></span>
+    </button>`; }).join('')}
+  <div class="section-t">この車両の記録（最近の${hist.length}件）</div>
+  <div class="card" style="padding:4px 14px">${hist.map(maintLog).join('') || '<div class="log">まだありません</div>'}</div>
+  ${all.length ? `<button class="btn block" data-act="mhist">詳しく見る（過去1年6ヶ月分・${all.length}件）</button>` : ''}`;
+}
+const maintLog = r => `<div class="log"><span><b>${esc(maintName(r))}</b>${r.result === '要対応' ? ' <span class="pill p-warn">要対応</span>' : ''}<br><span class="k">${esc(maintNote(r).replace(/^要対応・?/, ''))}${r.driver !== S.me ? `・${esc(drv(r.driver)?.name ?? '')}` : ''}</span></span><span class="k" style="text-align:right">${esc(r.date.slice(0,10).replace(/-/g,'/'))}</span></div>`;
+// 過去1年6ヶ月分の記録。項目で絞り込めて、月ごとに分けて出す
+function dMaintHist(){
+  const no = drv(S.me).vehicle, f = S.d.mfilter || 'all';
+  const all = S.maint.filter(r => r.vehicle === no);
+  const match = (r, k) => k === 'all' || (k === 'oil' ? r.kind === 'oil' || r.kind === 'element' : r.kind === k);
+  const list = all.filter(r => match(r, f));
+  const months = [...new Set(list.map(r => r.date.slice(0,7)))];
+  const chips = [['all','すべて'], ...MAINT_LIST.map(d => [d.k, d.name.replace(/点検$/, '')])];
+  return `
+  <div class="card row between"><span><span class="k">車両</span><br><b>${esc(no)}</b></span><span style="text-align:right"><span class="k">${esc(fmtDate(KEEP_FROM))}〜（1年6ヶ月分）</span><br><b>${list.length}件</b></span></div>
+  <div class="chips" role="group" aria-label="項目で絞り込む">${chips.map(([k, n]) => `<button class="chip" aria-pressed="${f === k}" data-act="mfilter" data-f="${k}">${esc(n)} ${all.filter(r => match(r, k)).length}</button>`).join('')}</div>
+  ${months.map(m => `<div class="section-t">${Number(m.slice(0,4))}年${Number(m.slice(5,7))}月</div>
+    <div class="card" style="padding:4px 14px">${list.filter(r => r.date.startsWith(m)).map(maintLog).join('')}</div>`).join('') || '<div class="card k">記録はありません</div>'}
+  <div class="k" style="text-align:center">1年6ヶ月より前の記録は自動で消えます</div>`;
+}
+function dMaintForm(k){
+  const def = MAINT.find(d => d.k === k), no = drv(S.me).vehicle, st = maintState(no, def), f = S.d.form;
+  const opt = (name, vals) => `<div class="opt" role="group">${vals.map(x=>`<button type="button" aria-pressed="${f[name]===x}" data-act="opt" data-name="${name}" data-val="${esc(x)}">${esc(x)}</button>`).join('')}</div>`;
+  const el = maintState(no, MAINT[1]);
+  return `
+  <div class="card row between"><span><span class="k">車両</span><br><b>${esc(no)}</b></span><span style="text-align:right"><span class="k">${def.km ? `${def.km.toLocaleString()}kmごと` : `${def.months}ヶ月に1回`}</span><br><b class="${st.due?'bad-t':''}">${esc(st.text)}</b></span></div>
+  ${def.km ? `<label class="f">交換したときのODOメーター（km）<small>今のメーター（${curMeter(no).toLocaleString()} km）を入れています。違うときは直してください</small><input class="inp" id="f-meter" inputmode="numeric" value="${f.meter ?? ''}"></label>`
+           : `<label class="f">点検の結果${opt('result', ['良好','要対応'])}</label>`}
+  ${k === 'oil' ? `<label class="f">エレメント <small>${el.due ? 'エレメントも交換の時期です（オイル交換2回に1回）' : `エレメントは ${esc(el.text)}`}</small>${opt('element', ['交換した','交換していない'])}</label>` : ''}
+  <label class="f">メモ（任意）<input class="inp" id="f-memo" placeholder="${def.km ? '例 〇〇整備工場で交換' : '例 右前が少し低かったので補充'}" value="${esc(f.memo ?? '')}"></label>
+  <div class="fixbar"><button class="btn primary block" data-act="msave" data-k="${k}">${esc(def.name)}を記録</button></div>`;
+}
+// 照合：受注番号ごとに行を並べ、ラベルで読んだ入数の合計と伝票の数量を比べる
+function dLoad(){
+  const tab = S.d.loadTab, rows = loadRows(), t = LabelCheck.tally(), st = r => LabelCheck.stateOf(r, t);
+  const sc = loadScans(), nAtt = sc.filter(x => x.att).length;
+  const done = rows.filter(r => st(r) === 'done').length, over = rows.filter(r => st(r) === 'over').length;
+  const orders = [...new Set(rows.map(r => r.order))];
+  return `
+  <div class="card stack">
+    <span class="k">${tab === 'yoizumi' ? `${fmtDate(TOMORROW)} 納期の宵積（今夜積む分）` : `${fmtDate(TODAY)} 納期の納品（宵積の分は除く）`}</span>
+    <div class="row between" style="align-items:flex-end">
+      <div><div class="k">照合できた行</div><div class="big">${done}<span style="font-size:18px;color:var(--muted)"> / ${rows.length}行</span></div></div>
+      <div style="text-align:right"><div class="k">読み取ったラベル${nAtt ? '・添付用' : ''}</div><div style="font-size:22px;font-weight:700">${sc.length - nAtt}<small style="font-size:13px;color:var(--muted)"> 枚</small>${nAtt ? `<span style="font-size:15px;color:var(--muted)">・</span>${nAtt}<small style="font-size:13px;color:var(--muted)"> 枚</small>` : ''}</div></div>
+    </div>
+    <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="${rows.length}" aria-valuenow="${done}"><i style="width:${rows.length ? done / rows.length * 100 : 0}%"></i></div>
+    ${over ? `<span class="pill p-bad" style="align-self:flex-start">数が多い行 ${over}件</span>` : ''}
+  </div>
+  <div class="lc-tabs" role="group" aria-label="納品と宵積の切替">${['deliver','yoizumi'].map(k => `<button data-act="ltab" data-k="${k}" aria-pressed="${tab === k}">${LOADTAB[k]}<small>${loadRows(k).length}行</small></button>`).join('')}</div>
+  ${orders.map(o => {
+    const ls = rows.filter(r => r.order === o).sort((a,b) => a.line - b.line), f = ls[0], ok = ls.filter(r => st(r) === 'done').length;
+    return `<div class="items lc-o">
+      <div class="oh"><div class="row between"><b>${esc(o)}</b>${ok === ls.length ? '<span class="pill p-ok">全部そろった</span>' : `<span class="pill p-muted">${ok} / ${ls.length}行</span>`}</div>
+        <div class="dest">${esc(f.dest)}${f.site ? `・${esc(f.site)}` : ''}</div></div>
+      ${ls.map(r => { const s2 = st(r), got = t[`${r.order}-${r.line}`] || 0, id = `${r.order}-${r.line}`, open = S.d.lopen === id; return `
+        <button class="lc-ln ${s2}" data-act="lopen" data-id="${esc(id)}" aria-expanded="${open}">
+          <span class="no">${r.line}</span>
+          <span><span class="pn">${esc(r.product)}</span>${r.len ? `<span class="k" style="display:block">長さ ${esc(Number(r.len).toLocaleString())}</span>` : ''}</span>
+          ${LabelCheck.isAtt(r, t) ? `<span class="q">添付用<small>そろった（数量 ${r.qty}）</small></span>` : `<span class="q">${got} / ${r.qty}<small>${s2 === 'done' ? 'そろった' : s2 === 'over' ? '多い' : s2 === 'part' ? `あと ${r.qty - got}` : 'まだ'}</small></span>`}
+        </button>
+        ${open ? `<div class="lc-man ${s2}"><span class="k">手で</span><input id="lc-q" type="number" inputmode="numeric" min="1" value="${Math.max(1, r.qty - got)}" aria-label="足す数"><button class="btn" data-act="ladd" data-id="${esc(id)}">追加</button><button class="btn" data-act="lundo" data-id="${esc(id)}">1つ取消</button></div>` : ''}`; }).join('')}
+    </div>`; }).join('') || `<div class="card" style="text-align:center;color:var(--muted)">${tab === 'yoizumi' ? '今夜積む宵積はありません' : '今日の納品はまだ振り分けられていません'}</div>`}
+  ${sc.length ? `<button class="chip" data-act="lreset" style="align-self:flex-start;${S.d.lconfirm ? 'color:var(--bad);border-color:var(--bad)' : ''}">${S.d.lconfirm ? 'もう一度押すと、この読み取りを全部消します' : `${LOADTAB[tab]}の読み取りをやり直す`}</button>` : ''}
+  ${rows.length ? `<div class="fixbar"><button class="btn primary block" data-act="lscan">${I.scan}カメラで読み取る</button></div>` : ''}`;
+}
+function renderDriver(){
+  const sc = S.d.screen;
+  let title, body, back = false;
+  if (sc?.type === 'stop'){ title = '届け先'; body = dStopDetail(sc.key); back = true; }
+  else if (sc?.type === 'complete'){ title = '配達完了の報告'; body = dComplete(sc.key); back = true; }
+  else if (sc?.type === 'form'){ title = {出庫:'出庫点呼',帰庫:'帰庫点呼',給油:'給油の記録',報告:'事故・ヒヤリ報告'}[sc.kind]; body = dForm(sc.kind); back = true; }
+  else if (sc?.type === 'maint'){ title = '点検・整備'; body = dMaint(); back = true; }
+  else if (sc?.type === 'mhist'){ title = '点検・整備の記録（1年6ヶ月分）'; body = dMaintHist(); back = true; }
+  else if (sc?.type === 'mform'){ title = MAINT.find(d => d.k === sc.k).name; body = dMaintForm(sc.k); back = true; }
+  else if (S.d.tab === 'stops'){ title = `${fmtDate(TODAY)} 配達リスト`; body = dStops(); }
+  else if (S.d.tab === 'records'){ title = '記録'; body = dRecords(); }
+  else if (S.d.tab === 'load'){ title = '積み込みの照合'; body = dLoad(); }
+  else { title = ''; body = dHome(); }
+  return `<div class="phone ${back?'can-back':''}">
+    ${back?'<div class="swipe-hint" aria-hidden="true"><b>‹</b>戻る</div>':''}
+    <div class="screen">
+    ${title ? `<header class="p-head">${back?`<button class="back" data-act="back" aria-label="戻る">‹</button>`:''}<h1>${esc(title)}</h1></header>` : ''}
+    <main class="p-body">${body}</main>
+    </div>
+    ${back?'':`<nav class="tabs" aria-label="メニュー">
+      <button data-act="tab" data-tab="home" ${S.d.tab==='home'?'aria-current="page"':''}>${I.home}ホーム</button>
+      <button data-act="tab" data-tab="stops" ${S.d.tab==='stops'?'aria-current="page"':''}>${I.list}配達リスト</button>
+      <button data-act="tab" data-tab="load" ${S.d.tab==='load'?'aria-current="page"':''}>${I.scan}照合</button>
+      <button data-act="tab" data-tab="records" ${S.d.tab==='records'?'aria-current="page"':''}>${I.rec}記録</button>
+    </nav>`}
+  </div>`;
+}
+
+/* =================== 管理画面 =================== */
+function aBoard(){
+  const date = S.a.date;
+  const all = stopsOf(date);
+  const shown = S.a.driver==='all' ? all : S.a.driver==='none' ? all.filter(s=>!s.driver) : all.filter(s=>s.driver===S.a.driver);
+  const unassigned = all.filter(s=>!s.driver).length;
+  return `
+  <div class="row between" style="flex-wrap:wrap;gap:10px"><div class="row" style="gap:12px;flex-wrap:wrap"><h2>配送ボード</h2>${isShipper() ? '' : '<button class="btn primary" style="min-height:38px;padding:6px 14px" data-act="apage" data-page="add">＋ 配送を手で追加</button>'}</div>
+    <div class="chips"><button class="chip" aria-pressed="${date===TODAY}" data-act="adate" data-date="${TODAY}">今日 ${fmtDate(TODAY)}</button><button class="chip" aria-pressed="${date===TOMORROW}" data-act="adate" data-date="${TOMORROW}">明日 ${fmtDate(TOMORROW)}</button></div></div>
+  <div class="dcards">
+    ${S.drivers.map(d => { const p = progress(date, d.id), lic = licenseState(d); return `
+      <button class="dcard" style="text-align:left;${S.a.driver===d.id?'border-color:var(--accent)':''}" data-act="afilter" data-id="${d.id}">
+        <div class="row between"><b>${esc(d.name)}</b><span class="k">車両 ${esc(d.vehicle||'未登録')}</span></div>
+        <div class="row between"><span style="font-size:22px;font-weight:700">${p.done}<span class="k"> / ${p.total}軒</span></span><span class="k">残り ${kg(p.kgLeft)}kg</span></div>
+        <div class="bar"><i style="width:${p.total?p.done/p.total*100:0}%"></i></div>
+        ${lic==='expired'?`<span class="pill p-bad">免許期限切れ ${esc(d.license.replace(/-/g,'/'))}</span>`:lic==='soon'?`<span class="pill p-warn">免許期限まもなく</span>`:''}
+        ${maintDue(d.vehicle).length ? `<span class="pill p-bad" style="align-self:flex-start">点検・整備 ${maintDue(d.vehicle).map(x => x.name).join('・')}</span>` : ''}
+      </button>`; }).join('')}
+    <button class="dcard" style="text-align:left;${S.a.driver==='none'?'border-color:var(--accent)':''}" data-act="afilter" data-id="none">
+      <b>未割り当て</b><span style="font-size:22px;font-weight:700;color:${unassigned?'var(--bad)':'var(--ok)'}">${unassigned}<span class="k"> 軒</span></span>
+      <span class="k">${unassigned? 'ドライバーを選んでください' : 'すべて割り当て済み'}</span>
+    </button>
+  </div>
+  <div class="row between" style="flex-wrap:wrap"><span class="k">${S.a.driver==='all'?'全員':S.a.driver==='none'?'未割り当て':esc(drv(S.a.driver).name)}の届け先 ${shown.length}軒</span>${S.a.driver!=='all'?`<button class="chip" data-act="afilter" data-id="all">全員を表示</button>`:''}</div>
+  <div class="tblwrap"><table>
+    <thead><tr><th>状態</th><th>送り先</th><th>住所</th><th>区分</th><th class="num">品目</th><th class="num">重量</th><th>ドライバー</th></tr></thead>
+    <tbody>${shown.map(s=>`<tr>
+      <td>${s.done?`<span class="pill p-ok">完了 ${esc(s.doneAt)}</span>`:'<span class="pill p-muted">配送中</span>'}</td>
+      <td><b>${esc(s.dest)}</b> ${s.items.some(i=>i.manual)?'<span class="pill p-acc">手入力</span>':''}<span class="sub">${s.area?`${esc(s.area)}・`:''}${s.site?`${esc(s.site)}・`:''}伝票 ${s.orders.length}件</span>
+        ${s.items.some(i=>i.manual) && !isShipper() ? (S.a.confirmDel===s.key ? `<span class="row" style="gap:6px;margin-top:6px"><button class="mini danger" data-act="delmanual" data-key="${esc(s.key)}">手入力分を削除する</button><button class="mini" data-act="canceldel">やめる</button></span>` : `<button class="mini" style="margin-top:6px" data-act="askdel" data-key="${esc(s.key)}">手入力分を削除</button>`) : ''}</td>
+      <td>${esc(s.addr1.replace(/^大阪府/,''))}${s.addr2?`<span class="sub">${esc(s.addr2)}</span>`:''}</td>
+      <td>${esc(s.kind)}</td><td class="num">${s.items.length}</td><td class="num">${kg(s.kg)} kg</td>
+      <td>${isShipper() ? (s.driver ? esc(drv(s.driver)?.name ?? '') : '<span class="pill p-bad">未割り当て</span>') : `<select class="${s.driver?'':'unassigned'}" data-assign="${esc(s.key)}" aria-label="ドライバー"><option value="">未割り当て</option>${S.drivers.map(d=>`<option value="${d.id}" ${d.id===s.driver?'selected':''}>${esc(d.name)}</option>`).join('')}</select>`}</td>
+    </tr>`).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted)">該当なし</td></tr>'}</tbody>
+  </table></div>`;
+}
+/* ---------- 親：配送を手で追加 ---------- */
+const blankAdd = () => ({date:S.a.date || TODAY, driver:'', dest:'', addr1:'', addr2:'', tel:'', kind:'納品', site:'', by:'', lines:[{product:'', len:'', qty:'', kg:''}]});
+function aAdd(){
+  const f = S.a.add || (S.a.add = blankAdd());
+  const inp = (k, label, ph, req, type='text') => `<label class="f">${label}${req?' <span class="req">必須</span>':''}<input class="inp" data-af="${k}" type="${type}" placeholder="${esc(ph)}" value="${esc(f[k])}"></label>`;
+  return `
+  <div class="row between" style="flex-wrap:wrap;gap:10px"><h2>配送を手で追加</h2><span class="k">急な追加分を入力します。CSVを取り込み直しても消えません。</span></div>
+  <div class="card stack" style="gap:14px">
+    <div class="fgrid">
+      <label class="f">配達日 <span class="req">必須</span><select class="inp" data-af="date"><option value="${TODAY}" ${f.date===TODAY?'selected':''}>今日 ${fmtDate(TODAY)}</option><option value="${TOMORROW}" ${f.date===TOMORROW?'selected':''}>明日 ${fmtDate(TOMORROW)}</option></select></label>
+      <label class="f">担当ドライバー<select class="inp" data-af="driver"><option value="">あとで決める（未割り当て）</option>${S.drivers.map(d=>`<option value="${d.id}" ${f.driver===d.id?'selected':''}>${esc(d.name)}</option>`).join('')}</select></label>
+      <label class="f">区分<select class="inp" data-af="kind">${['納品','納品直送','宵積','引取'].map(k=>`<option ${f.kind===k?'selected':''}>${k}</option>`).join('')}</select></label>
+    </div>
+    <div class="fgrid">
+      ${inp('dest','送り先名','例 株式会社 〇〇建材 第1倉庫',true)}
+      ${inp('addr1','住所','例 大阪府大阪市港区〇〇1-2-3',true)}
+      ${inp('addr2','住所2（建物・目印など）','例 本社前 6号倉庫')}
+      ${inp('tel','電話番号','例 06-0000-0000',false,'tel')}
+      ${inp('site','摘要（現場名など）','例 〇〇様邸分')}
+      ${inp('by','発注者','例 田中様')}
+    </div>
+    <div class="stack"><b>品目</b>
+      <div class="lines">${f.lines.map((l,i)=>`<div class="line">
+        <label class="f">商品名${i===0?' <span class="req">必須</span>':''}<input class="inp" data-lf="product" data-i="${i}" placeholder="例 棟包24" value="${esc(l.product)}"></label>
+        <label class="f">長さ(mm)<input class="inp" data-lf="len" data-i="${i}" inputmode="numeric" placeholder="1820" value="${esc(l.len)}"></label>
+        <label class="f">数量<input class="inp" data-lf="qty" data-i="${i}" inputmode="numeric" placeholder="10" value="${esc(l.qty)}"></label>
+        <label class="f">重量(kg)<input class="inp" data-lf="kg" data-i="${i}" inputmode="decimal" placeholder="16.3" value="${esc(l.kg)}"></label>
+        <button class="x" data-act="delline" data-i="${i}" aria-label="この品目を消す" ${f.lines.length===1?'disabled':''}>×</button>
+      </div>`).join('')}</div>
+      <button class="btn" style="align-self:flex-start;min-height:40px" data-act="addline">＋ 品目を追加</button>
+    </div>
+    <div class="row" style="gap:10px;flex-wrap:wrap"><button class="btn primary" data-act="saveadd">配達リストに追加する</button><button class="btn" data-act="resetadd">入力を消す</button></div>
+  </div>`;
+}
+function saveAdd(){
+  const f = S.a.add; if (!f) return;
+  const lines = f.lines.filter(l => l.product.trim());
+  if (!f.dest.trim() || !f.addr1.trim() || !lines.length){ toast('送り先名・住所・商品名（1つ以上）を入れてください'); return; }
+  const n = (S.manualSeq = (S.manualSeq || 0) + 1), uid = CL() ? Cloud.newId() : `M-${n}`, order = CL() ? `手入力-${uid.slice(-4).toUpperCase()}` : `手入力-${String(n).padStart(3,'0')}`;
+  const num = v => Number(String(v).replace(/[^\d.]/g,'')) || 0;
+  const added = [];
+  lines.forEach((l, i) => added.push({id:`${uid}-${i+1}`, date:f.date, order, line:i+1, dest:f.dest.trim(), code:'', site:f.site.trim(), by:f.by.trim(), addr1:f.addr1.trim(), addr2:f.addr2.trim(), tel:f.tel.trim(), kind:f.kind, area:'', thick:'', color:'', product:l.product.trim(), len:num(l.len), qty:num(l.qty), kg:num(l.kg), driver:f.driver, status:'配送中', doneAt:'', manual:true}));
+  S.items.push(...added); if (CL()) Cloud.setItems(added);
+  toast(`${f.dest.trim()} を${f.date===TODAY?'今日':'明日'}の配達リストに追加しました`);
+  S.a.date = f.date; S.a.driver = 'all'; S.a.add = null; S.a.page = 'board';
+}
+
+const CSV_COLS = ['納期','受注番号','発注者','摘要','送り先コード','送り先名','送り先住所1','送り先住所2','電話番号','送り区分名称','運送会社名称','行番号','板厚名','色名','商品名','商品長さ','数量2','重量 (kg)','担当ドライバー','手動割振','配送ステータス','完了日時'];
+const WINDOW_NOTE = '7日より前の納期の分は取り込みません。';
+function aImport(){
+  const r = S.a.importResult;
+  return `
+  <h2>配送データの取り込み</h2>
+  <div class="card stack" style="font-size:14px">
+    <b>やり方</b>
+    <div>荷主のアプリで「配送データ(全期間)」を開き、<b>CSV出力</b>で書き出したファイルをここに入れます。荷主のデータは見るだけで、書き換えません。</div>
+    ${CL() ? `<div class="k">取り込むと、ドライバーみんなのスマホと配送ボードに反映されます。${WINDOW_NOTE}アプリで決めた担当と完了は、取り込み直しても消えません。</div>` : '<div class="k">試作版では、ファイルはこのブラウザの中だけで読み込みます。どこにも送信されません。</div>'}
+  </div>
+  ${S.real && !CL() ? `<div class="card stack" style="font-size:14px;border-color:var(--ok)">
+    <div class="row between"><b>今は本物のCSVで動いています</b><span class="pill p-ok">今日 ${fmtDate(TODAY)}</span></div>
+    <div class="k">${esc(S.real.file)}（${esc(S.real.at)} に取り込み）・宵積は ${fmtDate(TOMORROW)} 納期の分</div>
+    <button class="btn" data-act="resetcsv" style="align-self:flex-start">${S.a.confirmReset ? 'もう一度押すと、取り込んだCSVを消してダミーに戻します' : '試作のダミーデータに戻す'}</button>
+  </div>` : ''}
+  <label class="drop" id="drop">
+    <b style="font-size:16px">CSVファイルをここにドロップ</b><span class="k">または</span><span class="btn">ファイルを選ぶ</span>
+    <input id="csv-in" type="file" accept=".csv,text/csv" hidden>
+  </label>
+  ${r ? `<div class="card stack">
+    <div class="row between"><b>${esc(r.name)}</b>${r.missing.length?`<span class="pill p-warn">足りない列 ${r.missing.length}</span>`:'<span class="pill p-ok">列はすべてそろっています</span>'}</div>
+    <div class="row" style="gap:24px;flex-wrap:wrap"><span><span class="k">行（品目）</span><br><b style="font-size:22px">${r.rows}</b></span><span><span class="k">届け先</span><br><b style="font-size:22px">${r.stops}</b></span><span><span class="k">日付</span><br><b>${esc(r.dates.join('、'))}</b></span></div>
+    <div class="checks">${CSV_COLS.map(c=>`<span>${r.missing.includes(c)?'<span class="bad-t">×</span>':'<span class="ok-t">✓</span>'}${esc(c)}</span>`).join('')}</div>
+    ${r.applied ? `<span class="pill p-ok" style="align-self:flex-start">取り込みました。配送ボードとドライバー画面に反映済み</span>${r.result ? `<div class="k">新しく入れた・変わった行 ${r.result.written}／CSVから消えた行 ${r.result.deleted}${r.result.skipped ? `／7日より前で取り込まなかった行 ${r.result.skipped}` : ''}</div>${r.result.unknown.length ? `<div class="alert">${I.warn}<div>CSVの担当ドライバー名で、メンバーにいない人がいます：<b>${esc(r.result.unknown.join('、'))}</b><br>「従業員・車両」で同じ名前で登録するか、配送ボードで担当を選んでください。</div></div>` : ''}` : ''}`
+      : r.error ? `<div class="alert">${I.warn}<div>取り込めませんでした：${esc(r.error)}</div></div><button class="btn primary" data-act="applycsv">もう一度取り込む</button>`
+      : `<button class="btn primary" data-act="applycsv" ${r.rows && !r.busy ?'':'disabled'}>${r.busy ? '取り込み中…' : 'この内容で取り込む'}</button>`}
+  </div>` : ''}`;
+}
+function aRecords(){
+  const tab = S.a.recTab || 'rollcall', who = S.a.recDriver || 'all';
+  const f = new Date(TODAY + 'T00:00:00'); f.setMonth(f.getMonth() - 1);
+  const from = `${f.getFullYear()}-${String(f.getMonth()+1).padStart(2,'0')}-${String(f.getDate()).padStart(2,'0')}`;
+  const inRange = r => r.date.slice(0,10) >= from && r.date.slice(0,10) <= TODAY && (who === 'all' || r.driver === who);
+  const span2y = S.a.maintSpan === '2y';
+  const rcs = S.rollcalls.filter(inRange), fus = S.fuels.filter(inRange), rps = S.reports.filter(inRange), mts = S.maint.filter(r => span2y ? r.date.slice(0,10) >= KEEP_FROM && (who === 'all' || r.driver === who) : inRange(r));
+  const dueAll = S.vehicles.reduce((a, v) => a + maintDue(v.no).length, 0);
+  const ymd = d => d.slice(5).replace('-','/');
+  const name = id => esc(drv(id)?.name ?? id);
+  let body = '';
+  if (tab === 'rollcall'){
+    const ng = rcs.filter(r => r.health !== '良好' || r.check === '要整備').length;
+    body = `<div class="row" style="gap:16px;flex-wrap:wrap"><span class="k">${rcs.length}件</span>${ng ? `<span class="pill p-warn">体調・点検で注意 ${ng}件</span>` : ''}</div>
+    <div class="tblwrap"><table><thead><tr><th>日時</th><th>ドライバー</th><th>車両</th><th>区分</th><th>アルコール</th><th>健康・睡眠</th><th>日常点検</th><th class="num">メーター</th></tr></thead>
+    <tbody>${rcs.map(r => `<tr><td>${esc(ymd(r.date))}</td><td>${name(r.driver)}</td><td>${esc(r.vehicle)}</td><td>${r.kind === '出庫' ? '<span class="pill p-info">出庫</span>' : '<span class="pill p-muted">帰庫</span>'}</td><td>${r.photoId && CL() ? `<button class="mini" data-cact="photo" data-id="${esc(r.photoId)}">写真を見る</button>` : r.alcPhoto ? '写真あり' : esc(r.alc || '—')}</td><td>${r.health === '良好' ? '良好' : `<span class="pill p-warn">${esc(r.health)}</span>`}</td><td>${r.kind === '出庫' ? (r.check === '要整備' ? '<span class="pill p-warn">要整備</span>' : esc(r.check || '—')) : ''}</td><td class="num">${r.meter ? Number(r.meter).toLocaleString() + ' km' : ''}</td></tr>`).join('') || '<tr><td colspan="8" style="text-align:center;color:var(--muted)">この期間の点呼はありません</td></tr>'}</tbody></table></div>`;
+  } else if (tab === 'fuel'){
+    const L = fus.reduce((a,r) => a + r.liters, 0), KM = fus.reduce((a,r) => a + (r.meter - r.prev), 0);
+    body = `<div class="row" style="gap:16px;flex-wrap:wrap"><span class="k">${fus.length}件</span><span class="k">給油量 合計 <b style="color:var(--ink)">${L.toLocaleString()} L</b></span><span class="k">平均燃費 <b style="color:var(--ink)">${L ? (KM / L).toFixed(2) : '—'} km/L</b></span></div>
+    <div class="tblwrap"><table><thead><tr><th>日時</th><th>ドライバー</th><th>車両</th><th class="num">給油量</th><th class="num">給油時メーター</th><th class="num">前回から</th><th class="num">燃費</th></tr></thead>
+    <tbody>${fus.map(r => `<tr><td>${esc(ymd(r.date))}</td><td>${name(r.driver)}</td><td>${esc(r.vehicle)}</td><td class="num">${r.liters} L</td><td class="num">${Number(r.meter).toLocaleString()} km</td><td class="num">${(r.meter - r.prev).toLocaleString()} km</td><td class="num">${((r.meter - r.prev) / r.liters).toFixed(2)} km/L</td></tr>`).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted)">この期間の給油はありません</td></tr>'}</tbody></table></div>`;
+  } else if (tab === 'maint'){
+    const vs = S.vehicles.filter(v => who === 'all' || drv(who)?.vehicle === v.no);
+    const holder = no => S.drivers.find(d => d.vehicle === no);
+    body = `<div class="k">オイル交換 12,000kmごと（エレメントはオイル交換2回に1回、オイル交換の記録で一緒に入力）・バッテリー点検と空気圧点検 1ヶ月に1回・グリスアップ 2ヶ月に1回。期限が来たら、記録されるまでドライバーのホームにお知らせが出ます。</div>
+    <div class="tblwrap"><table><thead><tr><th>車両</th><th class="num">今のメーター</th>${MAINT_LIST.map(d => `<th>${esc(d.name)}</th>`).join('')}</tr></thead>
+    <tbody>${vs.map(v => `<tr><td><b>${esc(v.no)}</b><span class="sub">${esc(holder(v.no)?.name ?? '担当なし')}</span></td><td class="num">${curMeter(v.no).toLocaleString()} km</td>${MAINT_LIST.map(d => { const st = maintState(v.no, d), el = d.k === 'oil' ? maintState(v.no, MAINT[1]) : null; return `<td>${st.due || el?.due ? `<span class="pill p-bad">${d.km ? '交換' : '点検'}が必要</span>` : '<span class="pill p-ok">OK</span>'}<span class="sub">${esc(st.text)}</span><span class="sub">前回 ${st.last ? esc(st.last.date.slice(5,10).replace('-','/')) + (st.last.meter ? `・${Number(st.last.meter).toLocaleString()}km` : '') : 'なし'}</span>${el ? `<span class="sub">エレメント：${el.due ? '<b class="bad-t">交換が必要</b>' : esc(el.text)}</span>` : ''}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>
+    <div class="row between" style="flex-wrap:wrap;gap:8px;margin-top:6px"><span class="section-t" style="margin:0">${span2y ? `過去1年6ヶ月分（${esc(KEEP_FROM.slice(0,10).replace(/-/g,'/'))}〜）` : 'この1ヶ月'}の記録 ${mts.length}件</span>
+      <div class="chips" role="group" aria-label="記録の期間"><button class="chip" aria-pressed="${!span2y}" data-act="mspan" data-s="1m">1ヶ月</button><button class="chip" aria-pressed="${span2y}" data-act="mspan" data-s="2y">1年6ヶ月分</button></div></div>
+    <div class="tblwrap"><table><thead><tr><th>日時</th><th>ドライバー</th><th>車両</th><th>内容</th><th class="num">ODOメーター</th><th>結果・メモ</th></tr></thead>
+    <tbody>${mts.map(r => `<tr><td>${esc(span2y ? r.date.slice(0,10).replace(/-/g,'/') : ymd(r.date))}</td><td>${name(r.driver)}</td><td>${esc(r.vehicle)}</td><td>${esc(maintName(r))}</td><td class="num">${r.meter ? Number(r.meter).toLocaleString() + ' km' : ''}</td><td style="white-space:normal">${r.result === '要対応' ? '<span class="pill p-warn">要対応</span> ' : (r.meter ? '' : '良好 ')}${esc(r.memo || '')}</td></tr>`).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--muted)">この期間の記録はありません</td></tr>'}</tbody></table></div>`;
+  } else {
+    body = `<div class="tblwrap"><table><thead><tr><th>日時</th><th>ドライバー</th><th>種類</th><th>場所</th><th>内容</th></tr></thead>
+    <tbody>${rps.map(r => `<tr><td>${esc(ymd(r.date))}</td><td>${name(r.driver)}</td><td>${r.type === '事故' ? '<span class="pill p-bad">事故</span>' : esc(r.type)}</td><td>${esc(r.place)}</td><td style="white-space:normal">${esc(r.body)}</td></tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:var(--muted)">この期間の報告はありません</td></tr>'}</tbody></table></div>`;
+  }
+  return `<div class="row between" style="flex-wrap:wrap;gap:10px"><h2>点呼・給油・報告・点検</h2><span class="k">${esc(from.slice(5).replace('-','/'))}〜${esc(TODAY.slice(5).replace('-','/'))}（1ヶ月分）</span></div>
+  <div class="row between" style="flex-wrap:wrap;gap:10px">
+    <div class="chips" role="group" aria-label="記録の種類">
+      <button class="chip" aria-pressed="${tab==='rollcall'}" data-act="rectab" data-t="rollcall">点呼</button>
+      <button class="chip" aria-pressed="${tab==='fuel'}" data-act="rectab" data-t="fuel">給油</button>
+      <button class="chip" aria-pressed="${tab==='report'}" data-act="rectab" data-t="report">事故・ヒヤリ報告${S.reports.length ? ` ${S.reports.length}` : ''}</button>
+      <button class="chip" aria-pressed="${tab==='maint'}" data-act="rectab" data-t="maint">点検・整備${dueAll ? ` <span class="pill p-bad" style="padding:1px 7px">${dueAll}</span>` : ''}</button>
+    </div>
+    <label class="k">ドライバー <select id="rec-driver" class="inp" style="width:auto;padding:6px 10px;font-size:14px"><option value="all">全員</option>${S.drivers.map(d => `<option value="${d.id}" ${who===d.id?'selected':''}>${esc(d.name)}</option>`).join('')}</select></label>
+  </div>
+  ${body}`;
+}
+function aMaster(){
+  return CL() ? Cloud.membersHTML() + aVehicles() : `<h2>従業員・車両</h2>
+  <div class="tblwrap"><table><thead><tr><th>氏名</th><th>職種</th><th>担当車両</th><th>免許証の有効期限</th></tr></thead><tbody>
+  ${S.drivers.map(d=>{const l=licenseState(d);return `<tr><td><b>${esc(d.name)}</b></td><td>${esc(d.role)}</td><td>${esc(d.vehicle||'')}</td><td>${d.license?esc(d.license.replace(/-/g,'/')):'未登録'} ${l==='expired'?'<span class="pill p-bad">期限切れ</span>':l==='soon'?'<span class="pill p-warn">60日以内</span>':l?'<span class="pill p-ok">有効</span>':''}</td></tr>`}).join('')}
+  ${S.staff.map(s=>`<tr><td><b>${esc(s.name)}</b></td><td>${esc(s.role)}</td><td></td><td></td></tr>`).join('')}
+  </tbody></table></div>` + aVehicles();
+}
+function aVehicles(){
+  return `<div class="tblwrap"><table><thead><tr><th>車両番号</th><th class="num">現在のメーター</th><th>前回オイル交換</th><th>直近の燃費</th></tr></thead><tbody>
+  ${S.vehicles.map(v=>{const f=S.fuels.filter(x=>x.vehicle===v.no)[0], o=lastMaint(v.no,'oil');return `<tr><td><b>${esc(v.no)}</b></td><td class="num">${curMeter(v.no).toLocaleString()} km</td><td>${o?`${esc(o.date.slice(0,10).replace(/-/g,'/'))}・${Number(o.meter).toLocaleString()} km`:'記録なし'}</td><td>${f?((f.meter-f.prev)/f.liters).toFixed(2)+' km/L':'—'}</td></tr>`}).join('')}
+  </tbody></table></div>`;
+}
+const isShipper = () => CL() && Cloud.role === 'shipper';
+function renderAdmin(){
+  if (isShipper() && !['board','import'].includes(S.a.page)) S.a.page = 'board';
+  const showP = p => !CL() || (isShipper() ? ['board','import'].includes(p) : true);
+  const unassigned = stopsOf(S.a.date).filter(s=>!s.driver).length;
+  const page = {board:aBoard, add:aAdd, chat:()=>`<h2>連絡チャット</h2><div class="k">ドライバーのスマホのホームに出るチャットと同じものです。「管理」として送信します。</div>${chatBox('admin', true)}`, import:aImport, records:aRecords, master:aMaster}[S.a.page]();
+  return `<div class="admin">
+    <nav class="side" aria-label="管理メニュー"><div class="brand">前田運送 運行管理</div>
+      <button data-act="apage" data-page="board" ${S.a.page==='board'?'aria-current="page"':''}>配送ボード ${unassigned?`<span class="pill p-bad">${unassigned}</span>`:''}</button>
+      ${showP('add') ? `<button data-act="apage" data-page="add" ${S.a.page==='add'?'aria-current="page"':''}>配送を手で追加</button>` : ''}
+      ${showP('chat') ? `<button data-act="apage" data-page="chat" ${S.a.page==='chat'?'aria-current="page"':''}>連絡チャット</button>` : ''}
+      <button data-act="apage" data-page="import" ${S.a.page==='import'?'aria-current="page"':''}>CSV取り込み</button>
+      ${showP('records') ? `<button data-act="apage" data-page="records" ${S.a.page==='records'?'aria-current="page"':''}>点呼・給油・報告・点検 ${(n => n ? `<span class="pill p-bad">${n}</span>` : '')(S.vehicles.reduce((a, v) => a + maintDue(v.no).length, 0))}</button>` : ''}
+      ${showP('master') ? `<button data-act="apage" data-page="master" ${S.a.page==='master'?'aria-current="page"':''}>従業員・車両</button>` : ''}
+    </nav>
+    <section class="main">${page}</section></div>`;
+}
+
+/* =================== CSV =================== */
+function parseCSV(text){
+  const rows = []; let row = [], cur = '', q = false;
+  for (let i = 0; i < text.length; i++){
+    const c = text[i];
+    if (q){ if (c === '"'){ if (text[i+1] === '"'){ cur += '"'; i++; } else q = false; } else cur += c; }
+    else if (c === '"') q = true;
+    else if (c === ','){ row.push(cur); cur = ''; }
+    else if (c === '\n'){ row.push(cur); rows.push(row); row = []; cur = ''; }
+    else if (c !== '\r') cur += c;
+  }
+  if (cur !== '' || row.length){ row.push(cur); rows.push(row); }
+  return rows.filter(r => r.some(x => x.trim() !== ''));
+}
+const normH = h => h.normalize('NFKC').replace(/^﻿/,'').replace(/\s/g,'').replace(/（/g,'(').replace(/）/g,')');
+async function readCSV(file){
+  const buf = await file.arrayBuffer();
+  let text = new TextDecoder('utf-8').decode(buf);
+  if (text.includes(String.fromCharCode(0xFFFD))) { try { text = new TextDecoder('shift_jis').decode(buf); } catch(e){} }
+  const rows = parseCSV(text); if (!rows.length) return {name:file.name, rows:0, stops:0, dates:[], missing:CSV_COLS, parsed:[]};
+  const head = rows[0].map(normH);
+  const idx = name => head.indexOf(normH(name));
+  const missing = CSV_COLS.filter(c => idx(c) < 0);
+  const g = (r, n) => { const i = idx(n); return i < 0 ? '' : (r[i] ?? '').trim(); };
+  const toDate = s => { const m = s.match(/(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})/); if (m) return `${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`; const u = s.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/); return u ? `${u[3]}-${u[1].padStart(2,'0')}-${u[2].padStart(2,'0')}` : s; };
+  const num = s => Number(String(s).replace(/[^\d.\-]/g,'')) || 0;
+  const parsed = rows.slice(1).map((r,i) => ({id:g(r,'管理ID')||`csv-${i}`, date:toDate(g(r,'納期')), order:g(r,'受注番号'), line:num(g(r,'行番号'))||1, dest:g(r,'送り先名'), code:g(r,'送り先コード'), site:g(r,'摘要'), by:g(r,'発注者'), addr1:g(r,'送り先住所1'), addr2:g(r,'送り先住所2'), tel:g(r,'電話番号'), kind:g(r,'送り区分名称')||'納品', area:g(r,'運送会社名称'), thick:g(r,'板厚名'), color:g(r,'色名'), product:g(r,'商品名'), len:num(g(r,'商品長さ')), qty:num(g(r,'数量2')), kg:num(g(r,'重量 (kg)')), driverName:g(r,'手動割振') || g(r,'担当ドライバー'), status:/完了/.test(g(r,'配送ステータス'))?'完了':'配送中', doneAt:(g(r,'完了日時').match(/(\d{1,2}):(\d{2})/)||[]).slice(1).map((x,i)=>i?x:x.padStart(2,'0')).join(':')}));
+  // 送り先名の末尾に電話番号が入っている行は、名前と電話を分ける
+  const TEL = /\s*(0\d{1,4}-\d{1,4}-\d{3,4})\s*$/;
+  parsed.forEach(p => { const m = p.dest.match(TEL); if (m){ p.dest = p.dest.replace(TEL, ''); if (!p.tel) p.tel = m[1]; } });
+  const stops = new Set(parsed.map(p=>stopKey(p)));
+  const dates = [...new Set(parsed.map(p=>p.date))].sort();
+  return {name:file.name, rows:parsed.length, stops:stops.size, dates:dates.length>4?[dates[0]+' 〜 '+dates.at(-1)]:dates, missing, parsed};
+}
+const pad2d = n => String(n).padStart(2, '0');
+const localDate = d => `${d.getFullYear()}-${pad2d(d.getMonth() + 1)}-${pad2d(d.getDate())}`;
+// 今日＝本当の今日。明日（宵積を積む先）＝今日より後で、データにあるいちばん近い納期（なければ暦の明日）
+function useRealDates(){
+  const now = new Date(), t = localDate(now), next = new Date(now); next.setDate(next.getDate() + 1);
+  const ds = [...new Set(S.items.map(i => i.date))].sort();
+  TODAY = t; TOMORROW = ds.find(d => d > t) || localDate(next);
+  S.d.date = TODAY;
+}
+// 取り込んだCSV（振り分け・完了も含む）は、この端末のブラウザの中だけに保存する（Firebaseにつないだらそちらへ）
+const REAL_KEY = 'mu.csv';
+function saveReal(){ if (!S.real) return; try { localStorage.setItem(REAL_KEY, JSON.stringify({file:S.real.file, at:S.real.at, items:S.items, drivers:S.drivers})); } catch(e){} }
+try {
+  const v = JSON.parse(localStorage.getItem(REAL_KEY) || 'null');
+  if (v && v.items?.length){ S.items = v.items; S.drivers = v.drivers || S.drivers; S.real = {file:v.file, at:v.at}; useRealDates(); S.a.date = TODAY; }
+} catch(e){}
+function applyCSV(){
+  const r = S.a.importResult; if (!r) return;
+  if (CL()){ if (!r.busy && !r.applied){ r.error = null; Cloud.importCSV(r); } return; }
+  // CSVに出てくるドライバー名を、試作のダミードライバーに上書きして使う（多い順）
+  const cnt = {}; r.parsed.forEach(p => { if (p.driverName) cnt[p.driverName] = (cnt[p.driverName]||0) + 1; });
+  Object.keys(cnt).sort((a,b)=>cnt[b]-cnt[a]).forEach((name, i) => {
+    if (S.drivers.find(d=>d.name.replace(/\s/g,'')===name.replace(/\s/g,''))) return;
+    if (S.drivers[i] && !S.drivers[i].fromCsv) Object.assign(S.drivers[i], {name, license:'', vehicle:'', fromCsv:true});
+    else S.drivers.push({id:'x'+S.drivers.length, name, vehicle:'', license:'', role:'ドライバー', fromCsv:true});
+  });
+  // 荷主のCSV分は入れ替え、親が手で追加した分はそのまま残す
+  const manual = S.items.filter(i => i.manual);
+  S.items = r.parsed.map(p => ({...p, driver: p.driverName ? S.drivers.find(d=>d.name.replace(/\s/g,'')===p.driverName.replace(/\s/g,''))?.id ?? '' : ''})).concat(manual);
+  const dates = [...new Set(S.items.map(i=>i.date))].sort();
+  S.real = {file:r.name, at:`${localDate(new Date())} ${now()}`}; useRealDates(); saveReal();
+  r.applied = true; toast(`${r.rows}行を取り込みました`);
+  if (dates.length){ window.__dates = dates; }
+}
+
+/* =================== 描画とイベント =================== */
+const app = document.getElementById('app');
+function render(){
+  document.getElementById('sw-driver').setAttribute('aria-pressed', S.view==='driver');
+  document.getElementById('sw-admin').setAttribute('aria-pressed', S.view==='admin');
+  app.innerHTML = S.view === 'driver' ? (CL() && !drv(S.me) ? Cloud.noDriver() : renderDriver()) : renderAdmin();
+  if (CL()){ Cloud.topbar(); }
+  else { saveReal();
+  document.getElementById('data-tag').textContent = S.real ? '本物のCSV（この端末だけ）' : '試作・ダミーデータ';
+  document.getElementById('data-note').textContent = S.real ? `${S.real.file}・ほかの端末には届きません` : '押しても本番には何も送られません';
+  document.getElementById('me-wrap').innerHTML = S.view === 'driver' ? `<label class="note">試作用：<select id="me" aria-label="ドライバー切替">${S.drivers.map(d=>`<option value="${d.id}" ${d.id===S.me?'selected':''}>${esc(d.name)}として見る</option>`).join('')}</select></label> <button class="chip" id="demo-in" style="padding:4px 10px;font-size:12px">試しに新着を受け取る</button>` : ''; }
+  document.querySelectorAll('.chat-list').forEach(el => { const line = el.querySelector('.new-line'); el.scrollTop = line ? line.offsetTop - el.offsetTop - 8 : el.scrollHeight; });
+  if (S.view === 'driver' && S.d.screen?.type === 'complete' && document.getElementById('sign')) setupSign();
+  bindInputs();
+}
+function setupSign(){
+  const c = document.getElementById('sign'); if (!c) return;
+  const ctx = c.getContext('2d'); const dpr = window.devicePixelRatio || 1;
+  const size = () => { const r = c.getBoundingClientRect(); c.width = r.width * dpr; c.height = r.height * dpr; ctx.scale(dpr, dpr); ctx.lineWidth = 2.6; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = getComputedStyle(document.body).color; if (S.d.form.signData){ const img = new Image(); img.onload = () => ctx.drawImage(img, 0, 0, r.width, r.height); img.src = S.d.form.signData; } };
+  size();
+  let drawing = false;
+  const pt = e => { const r = c.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  c.addEventListener('pointerdown', e => { drawing = true; c.setPointerCapture(e.pointerId); ctx.beginPath(); ctx.moveTo(...pt(e)); });
+  c.addEventListener('pointermove', e => { if (!drawing) return; ctx.lineTo(...pt(e)); ctx.stroke(); });
+  const end = () => { if (!drawing) return; drawing = false; S.d.form.signed = true; S.d.form.signData = c.toDataURL(); const b = document.getElementById('do-complete'); if (b) b.disabled = false; };
+  c.addEventListener('pointerup', end); c.addEventListener('pointercancel', end);
+}
+function bindInputs(){
+  const me = document.getElementById('me'); if (me) me.onchange = () => { S.me = me.value; render(); };
+  const ci2 = document.getElementById('chat-in');
+  const meNow = S.view === 'admin' ? 'admin' : S.me;
+  document.querySelector('.chat-list')?.addEventListener('pointerdown', () => readChat(meNow));
+  if (ci2){ ci2.onfocus = () => readChat(meNow); ci2.oninput = () => S.chatDraft = ci2.value; ci2.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); sendChat(ci2.value); } }; }
+  const ph = document.getElementById('photo-in'); if (ph) ph.onchange = () => { const f = ph.files[0]; if (!f) return; S.d.form.photo = URL.createObjectURL(f); render(); };
+  ['meter','liters','alc','place','body','time','memo'].forEach(n => { const el = document.getElementById('f-'+n); if (el) el.oninput = () => {
+    S.d.form[n] = ['meter','liters'].includes(n) ? (Number(el.value.replace(/[^\d.]/g,'')) || null) : el.value;
+    if (S.d.screen?.kind === '給油'){ const me2 = drv(S.me); const last = S.fuels.filter(r=>r.vehicle===me2.vehicle).sort((a,b)=>b.date.localeCompare(a.date))[0]; const prev = last ? last.meter : (S.vehicles.find(v=>v.no===me2.vehicle)?.meter ?? 0); const dist = S.d.form.meter ? S.d.form.meter - prev : 0; document.getElementById('c-dist').textContent = dist > 0 ? dist.toLocaleString() : '—'; document.getElementById('c-eff').textContent = dist > 0 && S.d.form.liters ? (dist / S.d.form.liters).toFixed(2) : '—'; }
+  }; });
+  document.querySelectorAll('[data-assign]').forEach(sel => sel.onchange = () => { const ch = S.items.filter(it => stopKey(it) === sel.dataset.assign); ch.forEach(it => it.driver = sel.value); if (CL()) Cloud.updateItems(ch, ['driver']); toast(sel.value ? `${drv(sel.value).name}さんに割り当てました` : '割り当てを外しました'); render(); });
+  const drop = document.getElementById('drop'), ci = document.getElementById('csv-in');
+  if (drop && ci){
+    const take = async f => { if (!f) return; S.a.importResult = await readCSV(f); render(); };
+    ci.onchange = () => take(ci.files[0]);
+    drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+    drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+    drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); take(e.dataTransfer.files[0]); });
+  }
+}
+function sendChat(text){
+  text = (text || '').trim(); if (!text) return;
+  const d = new Date(TODAY + 'T00:00:00');
+  const from = S.view === 'admin' || (CL() && Cloud.role === 'admin') ? 'admin' : S.me;
+  const msg = {from, t:`${d.getMonth()+1}/${d.getDate()} ${now()}`, text};
+  S.chat.push(msg);
+  S.lastRead[from] = S.chat.length;
+  if (CL()) Cloud.sendChat(msg);
+  S.chatDraft = ''; render();
+  const el = document.getElementById('chat-in'); if (el) el.focus();
+}
+app.addEventListener('input', e => {
+  const el = e.target;
+  if (el.dataset.af && S.a.add){ S.a.add[el.dataset.af] = el.value; }
+  else if (el.dataset.lf && S.a.add){ S.a.add.lines[Number(el.dataset.i)][el.dataset.lf] = el.value; }
+});
+app.addEventListener('change', e => { const el = e.target; if (el.id === 'rec-driver'){ S.a.recDriver = el.value; render(); return; } if (el.dataset.af && S.a.add) S.a.add[el.dataset.af] = el.value; });
+document.getElementById('me-wrap').addEventListener('click', e => {
+  if (e.target.id !== 'demo-in') return;
+  const cand = DEMO_IN.filter(m => m.from !== S.me); const m = cand[S.demoIn++ % cand.length];
+  const d = new Date(TODAY + 'T00:00:00');
+  S.chat.push({from:m.from, t:`${d.getMonth()+1}/${d.getDate()} ${now()}`, text:m.text});
+  if (S.view === 'driver' && S.d.tab !== 'home'){ S.d.tab = 'home'; S.d.screen = null; }
+  render(); window.scrollTo(0,0);
+});
+document.getElementById('me-wrap').addEventListener('change', e => { if (e.target.id === 'me'){ S.me = e.target.value; render(); } });
+// その車両のいちばん新しい帰庫点呼（出庫時メーターの自動入力に使う）
+function lastBack(vehicle){ return S.rollcalls.filter(r => r.kind === '帰庫' && r.vehicle === vehicle && r.meter).sort((a,b) => b.date.localeCompare(a.date))[0] || null; }
+function goBack(){ const t = S.d.screen?.type; S.d.screen = t === 'complete' ? {type:'stop', key:S.d.screen.key} : t === 'mform' || t === 'mhist' ? {type:'maint'} : null; S.d.form = {}; }
+
+/* 左側から右へスワイプで戻る（iPhoneのホーム画面アプリでも効くように自前で処理） */
+let sw = null, justSwiped = false;
+app.addEventListener('pointerdown', e => {
+  const ph = app.querySelector('.phone.can-back'); if (!ph || S.view !== 'driver' || !e.isPrimary) return;
+  if (e.target.closest('canvas,input,textarea,select,.chat-quick,.chat-list,a')) return;
+  const r = ph.getBoundingClientRect(), x = e.clientX - r.left;
+  if (x > (e.pointerType === 'mouse' ? 60 : r.width * 0.4)) return;
+  sw = {id:e.pointerId, x0:e.clientX, y0:e.clientY, t0:performance.now(), lock:null, ph, w:r.width, dx:0};
+});
+window.addEventListener('pointermove', e => {
+  if (!sw || e.pointerId !== sw.id) return;
+  const dx = e.clientX - sw.x0, dy = e.clientY - sw.y0;
+  if (sw.lock === null){
+    if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+    sw.lock = dx > 0 && Math.abs(dx) > Math.abs(dy) * 1.2 ? 'x' : 'y';
+    if (sw.lock === 'x'){ sw.ph.classList.add('swiping'); try { sw.ph.setPointerCapture(e.pointerId); } catch(_){} }
+  }
+  if (sw.lock !== 'x') return;
+  sw.dx = Math.max(0, dx);
+  sw.ph.querySelector('.screen').style.transform = `translateX(${sw.dx}px)`;
+  sw.ph.style.setProperty('--sw-o', Math.min(1, sw.dx / (sw.w * 0.33)).toFixed(2));
+});
+function endSwipe(e){
+  if (!sw || e.pointerId !== sw.id) return;
+  const s = sw; sw = null; if (s.lock !== 'x') return;
+  justSwiped = true; setTimeout(() => justSwiped = false, 350);
+  const layer = s.ph.querySelector('.screen'), v = s.dx / Math.max(1, performance.now() - s.t0);
+  const go = e.type !== 'pointercancel' && (s.dx > s.w * 0.33 || (v > 0.5 && s.dx > 40));
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  layer.style.transition = reduce ? 'none' : 'transform .2s ease-out';
+  layer.style.transform = go ? `translateX(${s.w}px)` : 'translateX(0)';
+  setTimeout(() => { if (go){ goBack(); render(); window.scrollTo(0,0); } else { layer.style.transition = ''; layer.style.transform = ''; s.ph.classList.remove('swiping'); s.ph.style.setProperty('--sw-o', 0); } }, reduce ? 0 : 200);
+}
+window.addEventListener('pointerup', endSwipe);
+window.addEventListener('pointercancel', endSwipe);
+app.addEventListener('click', e => { if (justSwiped){ e.stopPropagation(); e.preventDefault(); justSwiped = false; } }, true);
+
+document.getElementById('sw-driver').onclick = () => { S.view = 'driver'; render(); window.scrollTo(0,0); };
+document.getElementById('sw-admin').onclick = () => { S.view = 'admin'; render(); window.scrollTo(0,0); };
+app.addEventListener('click', e => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  const a = b.dataset.act;
+  if (a === 'tab'){ S.d.tab = b.dataset.tab; S.d.screen = null; }
+  else if (a === 'dkind'){ S.d.kindTab = b.dataset.k; }
+  else if (a === 'ltab'){ S.d.loadTab = b.dataset.k; S.d.lopen = null; S.d.lconfirm = false; }
+  else if (a === 'lopen'){ S.d.lopen = S.d.lopen === b.dataset.id ? null : b.dataset.id; }
+  else if (a === 'lscan'){ S.d.lopen = null; LabelCheck.open(); return; }
+  else if (a === 'ladd' || a === 'lundo'){
+    const [order, line] = b.dataset.id.split('-'), arr = loadScans();
+    if (a === 'ladd'){ const q = Number(document.getElementById('lc-q')?.value) || 0; if (q <= 0) return; arr.push({order, line:Number(line), qty:q, t:Date.now(), manual:true}); toast(`行${line}に ${q} を足しました`); }
+    else { for (let i = arr.length - 1; i >= 0; i--) if (arr[i].order === order && arr[i].line === Number(line)){ arr.splice(i, 1); break; } }
+    saveLoads();
+  }
+  else if (a === 'lreset'){ if (S.d.lconfirm){ S.loads[loadKey()] = []; saveLoads(); S.d.lconfirm = false; toast('やり直しました'); } else { S.d.lconfirm = true; } }
+  else if (a === 'stop'){ S.d.screen = {type:'stop', key:b.dataset.key}; if (b.dataset.key.startsWith(TOMORROW)) S.d.date = TOMORROW; }
+  else if (a === 'settime'){ const d = new Date(Date.now() - Number(b.dataset.min) * 60000); S.d.form.time = `${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`; }
+  else if (a === 'complete'){ S.d.form = {time: now()}; S.d.screen = {type:'complete', key:b.dataset.key}; }
+  else if (a === 'clearsign'){ S.d.form.signed = false; S.d.form.signData = null; }
+  else if (a === 'docomplete'){
+    const t = S.d.form.time || now(); let name = '';
+    const ch = S.items.filter(it => stopKey(it) === b.dataset.key); ch.forEach(it => { it.status = '完了'; it.doneAt = t; name = it.dest; }); if (CL()) Cloud.updateItems(ch, ['status','doneAt']);
+    S.d.screen = null; S.d.form = {}; toast(`${name} を完了にしました（${t}）`);
+  }
+  else if (a === 'undo'){ const ch = S.items.filter(it => stopKey(it) === b.dataset.key); ch.forEach(it => { it.status = '配送中'; it.doneAt = ''; }); if (CL()) Cloud.updateItems(ch, ['status','doneAt']); toast('完了を取り消しました'); }
+  else if (a === 'back'){ goBack(); }
+  else if (a === 'form'){ S.d.form = b.dataset.kind==='報告' ? {type:'ヒヤリハット'} : {health:'良好', check:'良好'}; if (b.dataset.kind === '出庫'){ const lb = lastBack(drv(S.me).vehicle); if (lb?.meter) S.d.form.meter = Number(lb.meter); } S.d.screen = {type:'form', kind:b.dataset.kind}; }
+  else if (a === 'opt'){ S.d.form[b.dataset.name] = b.dataset.val; }
+  else if (a === 'maint'){ S.d.screen = {type:'maint'}; S.d.form = {}; }
+  else if (a === 'mhist'){ S.d.screen = {type:'mhist'}; S.d.mfilter = 'all'; }
+  else if (a === 'mfilter'){ S.d.mfilter = b.dataset.f; }
+  else if (a === 'mform'){ const k = b.dataset.k, no = drv(S.me).vehicle; S.d.form = {result:'良好', memo:''}; if (MAINT.find(d => d.k === k).km) S.d.form.meter = curMeter(no); if (k === 'oil') S.d.form.element = maintState(no, MAINT[1]).due ? '交換した' : '交換していない'; S.d.screen = {type:'mform', k}; }
+  else if (a === 'msave'){
+    const k = b.dataset.k, def = MAINT.find(d => d.k === k), f = S.d.form, no = drv(S.me).vehicle;
+    if (def.km){ const prev = lastMaint(no, k); if (!f.meter || (prev?.meter && f.meter < prev.meter)){ toast(`ODOメーターを入れてください${prev?.meter ? `（前回 ${Number(prev.meter).toLocaleString()}km より大きい数）` : ''}`); return; } }
+    const rec = {date:`${TODAY} ${now()}`, vehicle:no, driver:S.me, kind:k, meter: def.km ? f.meter : null, element: k === 'oil' && f.element === '交換した', result: def.km ? '良好' : (f.result || '良好'), memo:(f.memo || '').trim()};
+    S.maint.unshift(rec); if (CL()) Cloud.addRecord('maint', rec);
+    const v = S.vehicles.find(x => x.no === no); if (v && def.km && f.meter > v.meter) v.meter = f.meter;
+    toast(`${k === 'oil' && f.element === '交換した' ? 'オイルとエレメントの交換' : def.name}を記録しました`);
+    pruneMaint(); S.d.screen = {type:'maint'}; S.d.form = {};
+  }
+  else if (a === 'save'){
+    const k = b.dataset.kind, f = S.d.form, me = drv(S.me), stamp = `${TODAY} ${now()}`;
+    if (k === '給油'){ const last = S.fuels.filter(r=>r.vehicle===me.vehicle).sort((x,y)=>y.date.localeCompare(x.date))[0]; const prev = last ? last.meter : (S.vehicles.find(v=>v.no===me.vehicle)?.meter ?? 0);
+      if (!f.meter || !f.liters || f.meter <= prev){ toast('メーターと給油量を入れてください（メーターは前回より大きい数）'); return; }
+      const rec = {date:stamp, driver:S.me, vehicle:me.vehicle, meter:f.meter, prev, liters:f.liters}; S.fuels.unshift(rec); if (CL()) Cloud.addRecord('fuels', rec); toast(`給油を記録しました（${((f.meter-prev)/f.liters).toFixed(2)} km/L）`); }
+    else if (k === '報告'){ if (!f.body){ toast('何があったかを書いてください'); return; } const rec = {date:stamp, driver:S.me, type:f.type, place:f.place||'', body:f.body}; S.reports.unshift(rec); if (CL()) Cloud.addRecord('reports', rec); toast(CL() ? '報告を送信しました' : '報告を送信しました（試作なので管理画面にだけ出ます）'); }
+    else { if (!f.photo){ toast('アルコール検知器の写真を撮ってください'); return; } const rec = {date:stamp, driver:S.me, vehicle:me.vehicle, kind:k, alc:'', alcPhoto:true, health:f.health, check:k==='出庫'?f.check:'', meter:f.meter||''}; if (CL()) rec.photoId = Cloud.savePhoto(f.photo, {date:stamp, driver:S.me, kind:'alc'}); S.rollcalls.unshift(rec); if (CL()) Cloud.addRecord('rollcalls', rec); toast(`${k}点呼を記録しました`); }
+    S.d.screen = null; S.d.form = {};
+  }
+  else if (a === 'sendchat'){ sendChat(document.getElementById('chat-in')?.value); return; }
+  else if (a === 'quick'){ sendChat(b.dataset.text); return; }
+  else if (a === 'readchat'){ const list = b.closest('.chat').querySelector('.chat-list'), line = list.querySelector('.new-line'); if (line) list.scrollTo({top: line.offsetTop - list.offsetTop - 8, behavior:'smooth'}); readChat(S.view === 'admin' ? 'admin' : S.me); return; }
+  else if (a === 'copy'){ const t = b.dataset.text; navigator.clipboard?.writeText(t).then(()=>toast('電話番号をコピーしました'), ()=>toast(t)); return; }
+  else if (a === 'apage'){ S.a.page = b.dataset.page; S.a.confirmDel = null; }
+  else if (a === 'rectab'){ S.a.recTab = b.dataset.t; }
+  else if (a === 'mspan'){ S.a.maintSpan = b.dataset.s; }
+  else if (a === 'addline'){ S.a.add.lines.push({product:'', len:'', qty:'', kg:''}); }
+  else if (a === 'delline'){ S.a.add.lines.splice(Number(b.dataset.i), 1); }
+  else if (a === 'resetadd'){ S.a.add = blankAdd(); }
+  else if (a === 'saveadd'){ saveAdd(); }
+  else if (a === 'askdel'){ S.a.confirmDel = b.dataset.key; }
+  else if (a === 'canceldel'){ S.a.confirmDel = null; }
+  else if (a === 'delmanual'){ const before = S.items.length; const del = S.items.filter(it => it.manual && stopKey(it) === b.dataset.key); if (CL()) Cloud.deleteItems(del.map(it => it.id)); S.items = S.items.filter(it => !del.includes(it)); S.a.confirmDel = null; toast(`手入力の品目 ${before - S.items.length}件を削除しました`); }
+  else if (a === 'adate'){ S.a.date = b.dataset.date; }
+  else if (a === 'afilter'){ S.a.driver = S.a.driver === b.dataset.id ? 'all' : b.dataset.id; }
+  else if (a === 'resetcsv'){ if (!S.a.confirmReset){ S.a.confirmReset = true; } else { try { localStorage.removeItem(REAL_KEY); } catch(e){} location.reload(); return; } }
+  else if (a === 'applycsv'){ applyCSV(); if (window.__dates?.length){ S.a.date = window.__dates.includes(TODAY) ? TODAY : window.__dates.at(-1); } }
+  render();
+  if (['stop','complete','form','back','tab','docomplete','save','maint','mform','msave','mhist'].includes(a)) window.scrollTo(0,0);
+});
+if (window.matchMedia('(min-width: 1000px)').matches && location.hash === '#admin') S.view = 'admin';
+// 本番：Firebaseにログインして共有データで動く。?demo を付けたときだけ、ログインなしのダミーデータで動く
+if (window.Cloud && window.FIREBASE_CONFIG && !/[?&]demo\b/.test(location.search)){
+  Cloud.start({S, render, toast, get TODAY(){ return TODAY; }, get TOMORROW(){ return TOMORROW; }, setDates(t, tm){ TODAY = t; TOMORROW = tm; KEEP_FROM = addMonths(t, -18); }, pruneMaint});
+} else render();
+})();
+</script>
+</body>
+</html>

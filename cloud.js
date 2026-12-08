@@ -1,0 +1,416 @@
+/* Firebase（みんなで共有するデータ置き場）とのやりとり
+   ・ログイン（メール＋パスワード）。members/{メール} に登録された人だけ使える
+   ・役割：admin＝管理者 / driver＝ドライバー / shipper＝荷主の事務（CSV取り込みと配送ボードを見るだけ）
+   ・共有するもの：配送データ（items）、積み込みの照合（loads）、メンバー（members）、
+     点呼（rollcalls）・アルコール検知器の写真（photos）・給油（fuels）・報告（reports）・点検整備（maint）・連絡チャット（chat）
+   ・どの記録も1年6ヶ月より古いものは消す（管理者がログインした時に1日1回） */
+(function () {
+'use strict';
+const CFG = window.FIREBASE_CONFIG;
+const KEEP_MONTHS = 18;   // 記録はすべて1年6ヶ月残す
+const WINDOW_DAYS = 7;    // 配送データを画面に読み込むのは、7日前から先の分だけ（読み込み回数の節約）
+const REC_DAYS = 40;      // 点呼・給油・報告を画面に読み込むのは40日分（管理画面の「この1ヶ月」用）
+const CHAT_MAX = 300;     // チャットは新しい300件を読み込む
+const PHOTO_PX = 1024;    // 写真は長い辺を1024pxに縮めて保存（数値が読める大きさ）
+const ROLE = { admin: '管理者', driver: 'ドライバー', shipper: '荷主（事務）' };
+
+let A = null, db = null, auth = null, unsubs = [], ready = { members: false, items: false }, pendingRender = false;
+const C = window.Cloud = { on: false, role: null, email: null, name: '', members: [], form: null, edit: null, confirmDel: null, busy: false };
+
+const pad = n => String(n).padStart(2, '0');
+const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const daysAgo = n => { const d = new Date(); d.setDate(d.getDate() - n); return ymd(d); };
+const monthsAgo = n => { const d = new Date(), day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() - n); d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); return ymd(d); };
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const docId = s => String(s).replace(/[\/\s#?\[\]]/g, '_').slice(0, 300);
+const nameKey = s => String(s || '').normalize('NFKC').replace(/\s/g, '');
+const ts = () => firebase.firestore.FieldValue.serverTimestamp();
+const $app = () => document.getElementById('app');
+
+function errText(e) {
+  const c = e && e.code || '';
+  if (/invalid-credential|wrong-password|user-not-found|invalid-login/.test(c)) return 'メールアドレスかパスワードが違います';
+  if (/invalid-email/.test(c)) return 'メールアドレスの形がおかしいです';
+  if (/too-many-requests/.test(c)) return '何度も間違えたので、少し時間をおいてください';
+  if (/network/.test(c) || /unavailable/.test(c)) return '電波がつながっていません';
+  if (/permission-denied/.test(c)) return 'この操作をする権限がありません';
+  if (/email-already-in-use/.test(c)) return 'このメールアドレスはもうログイン登録されています';
+  if (/weak-password/.test(c)) return 'パスワードは6文字以上にしてください';
+  return (e && e.message) || 'うまくいきませんでした';
+}
+
+/* ---------- 起動 ---------- */
+C.start = function (api) {
+  A = api;
+  injectCSS();
+  if (!window.firebase || !CFG) { A.render(); return; }
+  firebase.initializeApp(CFG);
+  auth = firebase.auth(); db = firebase.firestore();
+  db.enablePersistence({ synchronizeTabs: true }).catch(() => {});   // 電波が切れても見られる・書いた分は後で送る
+  screen('<div class="cl-box"><div class="k">読み込み中…</div></div>');
+  auth.onAuthStateChanged(async u => {
+    stopAll();
+    if (!u) { C.on = false; showLogin(); return; }
+    const email = (u.email || '').toLowerCase();
+    let m = null;
+    try { const s = await db.collection('members').doc(email).get(); if (s.exists) m = s.data(); }
+    catch (e) { if (!/permission-denied/.test(e.code || '')) { screen(`<div class="cl-box"><b>読み込めませんでした</b><div class="k">${esc(errText(e))}</div><button class="btn" data-cact="reload">もう一度</button> <button class="btn" data-cact="logout">ログアウト</button></div>`); return; } }
+    if (!m || !ROLE[m.role]) { screen(`<div class="cl-box"><b>${esc(email)} はまだメンバー登録されていません</b><div class="k">管理者に「従業員・車両」の画面で登録してもらってください。</div><button class="btn" data-cact="logout">ログアウト</button></div>`); return; }
+    C.on = true; C.email = email; C.role = m.role; C.name = m.name || email;
+    enter();
+  });
+  document.addEventListener('click', onClick);
+  document.addEventListener('input', onInput);
+  document.addEventListener('change', onInput);
+  document.addEventListener('submit', e => { if (e.target.id === 'cl-login') { e.preventDefault(); login(); } });
+  // 入力中は画面を描き直さない（打っている字が消えないように）。入力欄から離れたら描き直す
+  document.addEventListener('focusout', () => setTimeout(() => { if (pendingRender && !typing()) { pendingRender = false; A.render(); } }, 0));
+};
+
+function stopAll() { unsubs.forEach(f => f()); unsubs = []; ready = { members: false, items: false }; }
+function screen(html) { document.body.classList.add('cl-pre'); $app().innerHTML = html; }
+const typing = () => { const a = document.activeElement; return !!(a && $app().contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'file'); };
+function rerender() {
+  if (!C.on || !ready.members || !ready.items) return;
+  document.body.classList.remove('cl-pre');
+  if (typing()) { pendingRender = true; return; }
+  A.render();
+}
+
+/* ---------- ログイン画面 ---------- */
+function showLogin(msg) {
+  screen(`<form class="cl-box" id="cl-login" autocomplete="on">
+    <div class="cl-brand">前田運送 運行アプリ</div>
+    <label class="f">メールアドレス<input class="inp" id="cl-email" type="email" autocomplete="username" inputmode="email" required></label>
+    <label class="f">パスワード<input class="inp" id="cl-pw" type="password" autocomplete="current-password" required></label>
+    <div class="cl-msg" id="cl-msg" role="alert">${msg ? esc(msg) : ''}</div>
+    <button class="btn primary block" type="submit" id="cl-go">ログイン</button>
+    <button class="cl-link" type="button" data-cact="forgot">パスワードを忘れたとき</button>
+  </form>`);
+}
+async function login() {
+  const email = document.getElementById('cl-email').value.trim(), pw = document.getElementById('cl-pw').value;
+  const msg = document.getElementById('cl-msg'), go = document.getElementById('cl-go');
+  go.disabled = true; msg.textContent = 'ログイン中…';
+  try { await auth.signInWithEmailAndPassword(email, pw); }
+  catch (e) { msg.textContent = errText(e); go.disabled = false; }
+}
+
+/* ---------- ログイン後：データの受け取りを始める ---------- */
+function enter() {
+  const S = A.S;
+  S.real = null; S.items = []; S.loads = {}; S.drivers = []; S.staff = []; S.vehicles = [];
+  S.rollcalls = []; S.fuels = []; S.reports = []; S.maint = []; S.chat = []; S.lastRead = {};
+  try { S.loadStats = JSON.parse(localStorage.getItem('mu.loadstats') || '{}'); } catch (e) { S.loadStats = {}; }
+  S.view = C.role === 'driver' ? 'driver' : 'admin';
+  if (C.role === 'driver') S.me = C.email;
+  if (C.role === 'shipper' || !['board', 'add', 'import', 'records', 'master'].includes(S.a.page)) S.a.page = 'board';
+  let first = true;
+  document.body.dataset.role = C.role;
+
+  unsubs.push(db.collection('members').onSnapshot(qs => {
+    C.members = qs.docs.map(d => ({ ...d.data(), email: d.id })).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ja'));
+    S.drivers = C.members.filter(m => m.role === 'driver').map(m => ({ id: m.email, name: m.name || m.email, vehicle: m.vehicle || '', license: m.license || '', role: 'ドライバー' }));
+    S.staff = C.members.filter(m => m.role !== 'driver').map(m => ({ name: m.name || m.email, role: ROLE[m.role] || m.role }));
+    S.drivers.forEach(d => { if (d.vehicle && !S.vehicles.find(v => v.no === d.vehicle)) S.vehicles.push({ no: d.vehicle, meter: 0 }); });
+    const mine = C.members.find(m => m.email === C.email);
+    if (!mine) { auth.signOut(); return; }                       // 登録を消されたらログアウト
+    if (mine.role !== C.role) { location.reload(); return; }     // 役割が変わったら入り直す
+    C.name = mine.name || C.email;
+    if (C.role !== 'driver' && !S.drivers.find(d => d.id === S.me)) S.me = S.drivers[0]?.id || '';
+    if (C.role !== 'shipper') readMarks();
+    ready.members = true; rerender();
+  }, e => A.toast('メンバーを読み込めません：' + errText(e))));
+
+  unsubs.push(db.collection('items').where('date', '>=', daysAgo(WINDOW_DAYS)).onSnapshot(qs => {
+    S.items = qs.docs.map(d => ({ ...d.data(), id: d.id }));
+    setDates(first); first = false;
+    ready.items = true; rerender();
+  }, e => A.toast('配送データを読み込めません：' + errText(e))));
+
+  // 照合の記録。ドライバーは自分の分だけ、管理者は全員分
+  const lq = C.role === 'driver' ? db.collection('loads').where('driver', '==', C.email) : db.collection('loads').where('date', '>=', daysAgo(1));
+  unsubs.push(lq.onSnapshot(qs => {
+    qs.docs.forEach(d => {
+      if (dirty.has(d.id) || d.metadata.hasPendingWrites) return;   // この端末でまだ送っていない分は上書きしない
+      const scans = d.data().scans || [], cur = S.loads[d.id];
+      if (cur) { if (JSON.stringify(cur) !== JSON.stringify(scans)) { cur.length = 0; cur.push(...scans); } }
+      else S.loads[d.id] = scans.slice();
+    });
+    rerender();
+  }, e => A.toast('照合の記録を読み込めません：' + errText(e))));
+
+  // 点呼・給油・報告・点検・チャット（荷主の事務は見ない）
+  if (C.role !== 'shipper') {
+    const byDate = (a, b) => String(b.date).localeCompare(String(a.date));
+    const rec = (coll, q, after) => unsubs.push(q.onSnapshot(qs => {
+      S[coll] = qs.docs.map(d => ({ ...d.data(), id: d.id })).sort(byDate);
+      if (after) after(); rerender();
+    }, e => A.toast('記録を読み込めません：' + errText(e))));
+    rec('rollcalls', db.collection('rollcalls').where('date', '>=', daysAgo(REC_DAYS)));
+    rec('fuels', db.collection('fuels').where('date', '>=', daysAgo(REC_DAYS)));
+    rec('reports', db.collection('reports').where('date', '>=', daysAgo(REC_DAYS)));
+    rec('maint', db.collection('maint'), () => A.pruneMaint());
+    unsubs.push(db.collection('chat').orderBy('at', 'desc').limit(CHAT_MAX).onSnapshot(qs => {
+      S.chat = qs.docs.map(d => ({ ...d.data(), id: d.id })).sort((a, b) => a.at - b.at);
+      readMarks(); rerender();
+    }, e => A.toast('チャットを読み込めません：' + errText(e))));
+  }
+
+  if (C.role === 'admin') prune();
+}
+// 今日＝本当の今日。明日（宵積を積む先）＝今日より後で、データにあるいちばん近い納期（なければ暦の明日）
+function setDates(first) {
+  const t = ymd(new Date()), n = new Date(); n.setDate(n.getDate() + 1);
+  const ds = [...new Set(A.S.items.map(i => i.date))].sort();
+  const tm = ds.find(d => d > t) || ymd(n);
+  const changed = t !== A.TODAY;
+  A.setDates(t, tm);
+  if (first || changed) { A.S.d.date = t; A.S.a.date = t; }
+}
+
+/* ---------- 書き込み ---------- */
+function commit(ops) {   // ops: [kind, id, data] を500件ずつまとめて送る
+  const out = [];
+  for (let i = 0; i < ops.length; i += 450) {
+    const b = db.batch();
+    ops.slice(i, i + 450).forEach(([k, id, data]) => {
+      const ref = db.collection('items').doc(id);
+      if (k === 'set') b.set(ref, { ...data, upd: ts() }); else if (k === 'update') b.update(ref, { ...data, upd: ts() }); else b.delete(ref);
+    });
+    out.push(b.commit());
+  }
+  return Promise.all(out).catch(e => { A.toast('保存できませんでした：' + errText(e)); throw e; });
+}
+const pick = (o, keys) => Object.fromEntries(keys.map(k => [k, o[k] ?? '']));
+const ITEM_KEYS = ['date', 'order', 'line', 'dest', 'code', 'site', 'by', 'addr1', 'addr2', 'tel', 'kind', 'area', 'thick', 'color', 'product', 'len', 'qty', 'kg', 'driver', 'driverName', 'status', 'doneAt', 'manual'];
+C.updateItems = (items, keys) => C.on && commit(items.map(it => ['update', it.id, pick(it, keys)])).catch(() => {});
+C.setItems = items => C.on && commit(items.map(it => ['set', it.id, pick(it, ITEM_KEYS)])).catch(() => {});
+C.deleteItems = ids => C.on && commit(ids.map(id => ['delete', id])).catch(() => {});
+C.newId = () => 'M-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+// 点呼・給油・報告・点検の記録を1件送る
+C.addRecord = (coll, rec) => { if (!C.on) return; db.collection(coll).add({ ...rec, upd: ts() }).catch(e => A.toast('記録を保存できませんでした：' + errText(e))); };
+
+// アルコール検知器の写真：縮めてから、データベースに1枚ずつ保存する（写真の置き場所は有料プランが要るため）
+C.savePhoto = (url, meta) => {
+  const ref = db.collection('photos').doc();
+  const img = new Image();
+  img.onload = () => {
+    const k = Math.min(1, PHOTO_PX / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    let q = 0.7, data = c.toDataURL('image/jpeg', q);
+    while (data.length > 900000 && q > 0.3) { q -= 0.15; data = c.toDataURL('image/jpeg', q); }
+    ref.set({ ...meta, data, upd: ts() }).catch(e => A.toast('写真を保存できませんでした：' + errText(e)));
+  };
+  img.onerror = () => A.toast('写真を読み込めませんでした。もう一度撮ってください');
+  img.src = url;
+  return ref.id;
+};
+function showPhoto(id) {
+  let o = document.getElementById('cl-photo');
+  if (!o) { o = document.createElement('div'); o.id = 'cl-photo'; o.setAttribute('role', 'dialog'); o.setAttribute('aria-label', '写真'); o.onclick = () => o.remove(); document.body.appendChild(o); }
+  o.innerHTML = '<div class="k">読み込み中…</div>';
+  db.collection('photos').doc(id).get().then(s => {
+    if (!o.isConnected) return;
+    o.innerHTML = s.exists ? `<img src="${s.data().data}" alt="アルコール検知器の写真"><div class="cap">${esc(s.data().date || '')}・タップで閉じる</div>` : '<div class="k">写真がまだ届いていません（撮った人のスマホが電波につながると届きます）</div>';
+  }, e => { o.innerHTML = `<div class="k">${esc(errText(e))}</div>`; });
+}
+
+// チャット：送る。既読はこの端末ごとに覚えておく
+C.sendChat = msg => {
+  if (!C.on) return;
+  const d = new Date(), at = Date.now();
+  msg.at = at; msg.name = C.role === 'admin' ? '管理（' + C.name + '）' : C.name;
+  db.collection('chat').add({ from: msg.from, name: msg.name, t: msg.t, text: msg.text, at, date: `${ymd(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}` }).catch(e => A.toast('送れませんでした：' + errText(e)));
+  markAt(msg.from, at);
+};
+const readKey = id => `mu.read.${C.email}.${id}`;
+function markAt(id, at) { try { localStorage.setItem(readKey(id), String(at)); } catch (e) {} }
+C.markRead = id => { const last = A.S.chat[A.S.chat.length - 1]; if (last && last.at) markAt(id, last.at); };
+function readMarks() {   // 覚えている既読の時刻から、何件目まで読んだかを出す
+  const S = A.S, ids = ['admin', ...S.drivers.map(d => d.id)];
+  ids.forEach(id => {
+    let at = Number(localStorage.getItem(readKey(id)));
+    if (!at) { at = S.chat.length ? S.chat[S.chat.length - 1].at : 1; markAt(id, at); }   // 初めての端末は、今までの分を既読にする
+    S.lastRead[id] = S.chat.filter(m => (m.at || 0) <= at).length;
+  });
+}
+
+// 照合：読むたびに送ると多いので、少しまとめてから送る
+const dirty = new Set(); let loadTimer = null;
+C.saveLoad = key => {
+  if (!C.on) return;
+  dirty.add(key); clearTimeout(loadTimer);
+  loadTimer = setTimeout(() => {
+    [...dirty].forEach(k => {
+      const [date, driver, tab] = k.split('|');
+      db.collection('loads').doc(k).set({ date, driver, tab, scans: A.S.loads[k] || [], upd: ts() }).catch(e => A.toast('照合を保存できませんでした：' + errText(e)));
+      dirty.delete(k);
+    });
+  }, 500);
+};
+
+/* ---------- CSV取り込み（荷主のCSV → みんなの配送データ） ---------- */
+C.importCSV = async function (r) {
+  const S = A.S, cutoff = daysAgo(WINDOW_DAYS);
+  const rows = r.parsed.filter(p => p.date >= cutoff);
+  const byName = new Map(S.drivers.map(d => [nameKey(d.name), d.id]));
+  const existing = new Map(S.items.filter(i => !i.manual).map(i => [i.id, i]));
+  const seen = new Set(), unknown = new Set(), ops = [];
+  rows.forEach(p => {
+    let id = docId(`${p.date}_${p.order}_${p.line}`), n = 2;
+    while (seen.has(id)) id = docId(`${p.date}_${p.order}_${p.line}_${n++}`);
+    seen.add(id);
+    const ex = existing.get(id), match = p.driverName ? byName.get(nameKey(p.driverName)) || '' : '';
+    if (p.driverName && !match) unknown.add(p.driverName);
+    const done = ex && ex.status === '完了';
+    const doc = { ...p, driverName: p.driverName || '', driver: (ex && ex.driver) || match, status: done ? '完了' : p.status, doneAt: done ? ex.doneAt : p.doneAt, manual: false };
+    if (ex && ITEM_KEYS.every(k => String(ex[k] ?? '') === String(doc[k] ?? ''))) return;   // 変わっていない行は送らない
+    ops.push(['set', id, pick(doc, ITEM_KEYS)]);
+  });
+  const dates = new Set(rows.map(p => p.date));
+  const gone = [...existing.values()].filter(i => dates.has(i.date) && !seen.has(i.id));   // CSVから消えた行
+  gone.forEach(i => ops.push(['delete', i.id]));
+  r.busy = true; A.render();
+  try {
+    await commit(ops);
+    db.collection('meta').doc('import').set({ file: r.name, at: `${ymd(new Date())} ${pad(new Date().getHours())}:${pad(new Date().getMinutes())}`, by: C.name, rows: rows.length }).catch(() => {});
+    r.applied = true;
+    r.result = { rows: rows.length, written: ops.length - gone.length, deleted: gone.length, skipped: r.parsed.length - rows.length, unknown: [...unknown] };
+    A.toast(`${rows.length}行を取り込みました`);
+  } catch (e) { r.error = errText(e); }
+  r.busy = false; A.render();
+};
+
+/* ---------- 1年6ヶ月より古い記録を消す（管理者・1日1回） ---------- */
+async function prune() {
+  const today = ymd(new Date()), key = 'mu.pruned';
+  if (localStorage.getItem(key) === today) return;
+  const cut = monthsAgo(KEEP_MONTHS);
+  try {
+    for (const coll of ['items', 'loads', 'rollcalls', 'photos', 'fuels', 'reports', 'maint', 'chat']) {
+      for (let i = 0; i < 40; i++) {
+        const qs = await db.collection(coll).where('date', '<', cut).limit(400).get();
+        if (qs.empty) break;
+        const b = db.batch(); qs.docs.forEach(d => b.delete(d.ref)); await b.commit();
+      }
+    }
+    localStorage.setItem(key, today);
+  } catch (e) { /* 次にログインした時にまたやる */ }
+}
+
+/* ---------- 上の帯（名前・ログアウト） ---------- */
+C.topbar = function () {
+  const S = A.S;
+  document.getElementById('data-tag').textContent = `${C.name}（${ROLE[C.role]}）`;
+  document.getElementById('data-note').innerHTML = `<button class="cl-link" data-cact="logout">ログアウト</button>`;
+  document.getElementById('me-wrap').innerHTML = C.role === 'admin' && S.view === 'driver' && S.drivers.length
+    ? `<label class="note"><select id="me" aria-label="ドライバー切替">${S.drivers.map(d => `<option value="${esc(d.id)}" ${d.id === S.me ? 'selected' : ''}>${esc(d.name)}さんの画面を見る</option>`).join('')}</select></label>` : '';
+};
+C.noDriver = () => `<div class="cl-box"><b>ドライバーがまだ登録されていません</b><div class="k">「従業員・車両」でドライバーを登録すると、ここでドライバーの画面を確かめられます。</div></div>`;
+
+/* ---------- 従業員（メンバー）の管理：管理者だけ ---------- */
+const blank = () => ({ email: '', name: '', role: 'driver', vehicle: '', license: '', pw: '' });
+C.membersHTML = function () {
+  const f = C.form || (C.form = blank()), rows = C.members;
+  const roleSel = (attr, v) => `<select class="inp" ${attr}>${Object.entries(ROLE).map(([k, n]) => `<option value="${k}" ${v === k ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
+  return `<h2>従業員・車両</h2>
+  <div class="k">ここに登録した人だけがアプリにログインできます。役割で見られる画面が変わります（荷主（事務）はCSV取り込みと配送ボードだけ）。</div>
+  <div class="tblwrap"><table><thead><tr><th>氏名</th><th>メールアドレス</th><th>役割</th><th>担当車両</th><th>免許証の有効期限</th><th></th></tr></thead><tbody>
+  ${rows.map(m => C.edit && C.edit.email === m.email ? `<tr>
+      <td><input class="inp" data-ce="name" value="${esc(C.edit.name)}"></td><td>${esc(m.email)}</td>
+      <td>${m.email === C.email ? ROLE[m.role] : roleSel('data-ce="role"', C.edit.role)}</td>
+      <td><input class="inp" data-ce="vehicle" value="${esc(C.edit.vehicle)}" style="width:90px"></td>
+      <td><input class="inp" data-ce="license" type="date" value="${esc(C.edit.license)}"></td>
+      <td class="row" style="gap:6px"><button class="mini" data-cact="msave">保存</button><button class="mini" data-cact="mcancel">やめる</button></td></tr>`
+    : `<tr><td><b>${esc(m.name || '')}</b></td><td>${esc(m.email)}</td><td>${esc(ROLE[m.role] || m.role)}</td><td>${esc(m.vehicle || '')}</td><td>${m.license ? esc(m.license.replace(/-/g, '/')) : ''}</td>
+      <td class="row" style="gap:6px"><button class="mini" data-cact="medit" data-id="${esc(m.email)}">直す</button>${m.email === C.email ? '' : C.confirmDel === m.email
+        ? `<button class="mini danger" data-cact="mdel" data-id="${esc(m.email)}">本当に外す</button><button class="mini" data-cact="mdelno">やめる</button>`
+        : `<button class="mini" data-cact="mdelask" data-id="${esc(m.email)}">外す</button>`}</td></tr>`).join('')}
+  </tbody></table></div>
+  <div class="card stack" style="gap:12px"><b>メンバーを追加</b>
+    <div class="fgrid">
+      <label class="f">メールアドレス <span class="req">必須</span><input class="inp" data-cf="email" type="email" value="${esc(f.email)}" placeholder="例 driver@example.com"></label>
+      <label class="f">氏名 <span class="req">必須</span><input class="inp" data-cf="name" value="${esc(f.name)}" placeholder="CSVの担当ドライバー名と同じ書き方"></label>
+      <label class="f">役割${roleSel('data-cf="role"', f.role)}</label>
+      <label class="f">担当車両<input class="inp" data-cf="vehicle" value="${esc(f.vehicle)}" placeholder="例 1155"></label>
+      <label class="f">免許証の有効期限<input class="inp" data-cf="license" type="date" value="${esc(f.license)}"></label>
+      <label class="f">最初のパスワード<input class="inp" data-cf="pw" type="text" autocomplete="off" value="${esc(f.pw)}" placeholder="6文字以上"></label>
+    </div>
+    <div class="k">パスワードを入れると、ログインもここで作ります（本人に伝えてください）。空のままなら、Firebaseの画面で作ったログインに役割だけ付けます。<br>「外す」とアプリに入れなくなります（ログイン自体を消すときはFirebaseの画面で）。</div>
+    <button class="btn primary" style="align-self:flex-start" data-cact="madd" ${C.busy ? 'disabled' : ''}>${C.busy ? '登録中…' : '登録する'}</button>
+  </div>`;
+};
+async function addMember() {
+  const f = C.form, email = f.email.trim().toLowerCase(), name = f.name.trim();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || !name) { A.toast('メールアドレスと氏名を入れてください'); return; }
+  if (C.members.find(m => m.email === email)) { A.toast('このメールアドレスはもう登録されています'); return; }
+  if (f.pw && f.pw.length < 6) { A.toast('パスワードは6文字以上にしてください'); return; }
+  C.busy = true; A.render();
+  let note = '';
+  try {
+    if (f.pw) {   // 自分がログアウトしないように、別の入口でログインを作る
+      const sub = firebase.apps.find(a => a.name === 'maker') || firebase.initializeApp(CFG, 'maker');
+      await sub.auth().setPersistence(firebase.auth.Auth.Persistence.NONE);
+      try { await sub.auth().createUserWithEmailAndPassword(email, f.pw); await sub.auth().signOut(); }
+      catch (e) { if (/email-already-in-use/.test(e.code || '')) note = '（ログインはもうあったので、パスワードは変わっていません）'; else throw e; }
+    }
+    await db.collection('members').doc(email).set({ name, role: f.role, vehicle: f.vehicle.trim(), license: f.license || '' });
+    A.toast(`${name}さんを登録しました${note}`);
+    C.form = blank();
+  } catch (e) { A.toast('登録できませんでした：' + errText(e)); }
+  C.busy = false; A.render();
+}
+
+/* ---------- ボタン・入力 ---------- */
+function onClick(e) {
+  const b = e.target.closest('[data-cact]'); if (!b) return;
+  const a = b.dataset.cact;
+  if (a === 'logout') { stopAll(); auth.signOut(); return; }
+  if (a === 'reload') { location.reload(); return; }
+  if (a === 'forgot') {
+    const email = (document.getElementById('cl-email')?.value || '').trim(), msg = document.getElementById('cl-msg');
+    if (!email) { msg.textContent = '先にメールアドレスを入れてから押してください'; return; }
+    auth.sendPasswordResetEmail(email).then(() => msg.textContent = `${email} にパスワードを決め直すメールを送りました（迷惑メールも見てください）`, err => msg.textContent = errText(err));
+    return;
+  }
+  if (a === 'madd') { addMember(); return; }
+  if (a === 'photo') { showPhoto(b.dataset.id); return; }
+  if (a === 'medit') { const m = C.members.find(x => x.email === b.dataset.id); C.edit = { email: m.email, name: m.name || '', role: m.role, vehicle: m.vehicle || '', license: m.license || '' }; C.confirmDel = null; }
+  else if (a === 'mcancel') C.edit = null;
+  else if (a === 'msave') {
+    const ed = C.edit; if (!ed.name.trim()) { A.toast('氏名を入れてください'); return; }
+    const data = { name: ed.name.trim(), vehicle: ed.vehicle.trim(), license: ed.license || '' };
+    if (ed.email !== C.email) data.role = ed.role;
+    db.collection('members').doc(ed.email).update(data).then(() => A.toast('直しました'), err => A.toast('保存できませんでした：' + errText(err)));
+    C.edit = null;
+  }
+  else if (a === 'mdelask') C.confirmDel = b.dataset.id;
+  else if (a === 'mdelno') C.confirmDel = null;
+  else if (a === 'mdel') { const id = b.dataset.id; db.collection('members').doc(id).delete().then(() => A.toast('メンバーから外しました'), err => A.toast(errText(err))); C.confirmDel = null; }
+  A.render();
+}
+function onInput(e) {
+  const el = e.target;
+  if (el.dataset.cf && C.form) C.form[el.dataset.cf] = el.value;
+  if (el.dataset.ce && C.edit) C.edit[el.dataset.ce] = el.value;
+}
+
+function injectCSS() {
+  const s = document.createElement('style');
+  s.textContent = `
+  body.cl-pre .switch{display:none}
+  .cl-box{max-width:400px;margin:12vh auto 0;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:24px;display:flex;flex-direction:column;gap:14px}
+  .cl-brand{font-size:20px;font-weight:700;text-align:center;margin-bottom:4px}
+  .cl-box .inp{font-size:16px}
+  .cl-msg{min-height:1.2em;color:var(--bad);font-size:14px}
+  .cl-link{background:none;border:0;color:var(--info);text-decoration:underline;font:inherit;font-size:13px;padding:4px;cursor:pointer;align-self:center}
+  #cl-photo{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.85);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:16px;color:#fff}
+  #cl-photo img{max-width:100%;max-height:85vh;border-radius:8px}
+  #cl-photo .cap,#cl-photo .k{color:#fff;font-size:14px}
+  body[data-role="driver"] .switch .seg, body[data-role="shipper"] .switch .seg{display:none}`;
+  document.head.appendChild(s);
+}
+})();

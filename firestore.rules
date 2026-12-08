@@ -1,0 +1,67 @@
+rules_version = '2';
+// 前田運送 運行アプリの守りのルール
+// members/{メール} に登録された人だけが読み書きできる。役割ごとにできることを分ける
+//   admin   ＝ 管理者：なんでもできる
+//   driver  ＝ ドライバー：自分の担当の「完了」、自分の照合・点呼・給油・報告・点検、チャットだけ書ける
+//   shipper ＝ 荷主の事務：CSVの取り込みと配送ボードを見るだけ（担当の割り振りはできない）
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function email() { return request.auth.token.email.lower(); }
+    function isMember() {
+      return request.auth != null && request.auth.token.email != null
+        && exists(/databases/$(database)/documents/members/$(email()));
+    }
+    function role() { return get(/databases/$(database)/documents/members/$(email())).data.role; }
+    function isAdmin()   { return isMember() && role() == 'admin'; }
+    function isShipper() { return isMember() && role() == 'shipper'; }
+    function isDriver()  { return isMember() && role() == 'driver'; }
+
+    match /members/{id} {
+      allow read: if isMember();
+      allow write: if isAdmin();
+    }
+
+    match /items/{id} {
+      allow read: if isMember();
+      allow create: if isAdmin() || isShipper();
+      allow delete: if isAdmin() || (isShipper() && resource.data.get('manual', false) != true);
+      allow update: if isAdmin()
+        || (isShipper() && (request.resource.data.driver == resource.data.driver || resource.data.driver == ''))
+        || (isDriver() && resource.data.driver == email()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'doneAt', 'upd']));
+    }
+
+    match /loads/{id} {
+      allow read: if isMember();
+      allow create: if isAdmin() || (isDriver() && request.resource.data.driver == email());
+      allow update: if isAdmin() || (isDriver() && resource.data.driver == email() && request.resource.data.driver == email());
+      allow delete: if isAdmin();
+    }
+
+    // 点呼・給油・報告・点検整備：ドライバーは自分の分を足すだけ（あとから直したり消したりは管理者だけ）
+    function addOwn() { return isAdmin() || (isDriver() && request.resource.data.driver == email()); }
+    match /rollcalls/{id} { allow read: if isAdmin() || isDriver(); allow create: if addOwn(); allow update, delete: if isAdmin(); }
+    match /fuels/{id}     { allow read: if isAdmin() || isDriver(); allow create: if addOwn(); allow update, delete: if isAdmin(); }
+    match /reports/{id}   { allow read: if isAdmin() || isDriver(); allow create: if addOwn(); allow update, delete: if isAdmin(); }
+    match /maint/{id}     { allow read: if isAdmin() || isDriver(); allow create: if addOwn(); allow update, delete: if isAdmin(); }
+
+    // アルコール検知器の写真：見られるのは管理者と撮った本人だけ。1枚1MB未満
+    match /photos/{id} {
+      allow read: if isAdmin() || (isDriver() && resource.data.driver == email());
+      allow create: if addOwn() && request.resource.data.data is string && request.resource.data.data.size() < 1000000;
+      allow update, delete: if isAdmin();
+    }
+
+    // 連絡チャット：管理者とドライバー。自分の名前でしか送れない。消すのは管理者だけ
+    match /chat/{id} {
+      allow read: if isAdmin() || isDriver();
+      allow create: if (isAdmin() && request.resource.data.from == 'admin') || (isDriver() && request.resource.data.from == email());
+      allow update, delete: if isAdmin();
+    }
+
+    match /meta/{id} {
+      allow read: if isMember();
+      allow write: if isAdmin() || isShipper();
+    }
+  }
+}
