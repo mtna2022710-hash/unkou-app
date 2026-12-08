@@ -62,7 +62,7 @@ C.start = function (api) {
   document.addEventListener('click', onClick);
   document.addEventListener('input', onInput);
   document.addEventListener('change', onInput);
-  document.addEventListener('submit', e => { if (e.target.id === 'cl-login') { e.preventDefault(); login(); } });
+  document.addEventListener('submit', e => { if (e.target.id === 'cl-login') { e.preventDefault(); login(); } if (e.target.id === 'cl-pwform') { e.preventDefault(); changePw(); } });
   // 入力中は画面を描き直さない（打っている字が消えないように）。入力欄から離れたら描き直す
   document.addEventListener('focusout', () => setTimeout(() => { if (pendingRender && !typing()) { pendingRender = false; A.render(); } }, 0));
 };
@@ -305,11 +305,48 @@ async function prune() {
 C.topbar = function () {
   const S = A.S;
   document.getElementById('data-tag').textContent = `${C.name}（${ROLE[C.role]}）`;
-  document.getElementById('data-note').innerHTML = `<button class="cl-link" data-cact="logout">ログアウト</button>`;
+  document.getElementById('data-note').innerHTML = `<button class="cl-link" data-cact="pwopen">パスワードを変える</button><button class="cl-link" data-cact="logout">ログアウト</button>`;
   document.getElementById('me-wrap').innerHTML = C.role === 'admin' && S.view === 'driver' && S.drivers.length
     ? `<label class="note"><select id="me" aria-label="ドライバー切替">${S.drivers.map(d => `<option value="${esc(d.id)}" ${d.id === S.me ? 'selected' : ''}>${esc(d.name)}さんの画面を見る</option>`).join('')}</select></label>` : '';
 };
 C.noDriver = () => `<div class="cl-box"><b>ドライバーがまだ登録されていません</b><div class="k">「従業員・車両」でドライバーを登録すると、ここでドライバーの画面を確かめられます。</div></div>`;
+
+/* ---------- パスワードを変える（本人） ---------- */
+function pwDialog() {
+  let o = document.getElementById('cl-pwdlg');
+  if (o) o.remove();
+  o = document.createElement('div'); o.id = 'cl-pwdlg'; o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true'); o.setAttribute('aria-label', 'パスワードを変える');
+  o.innerHTML = `<form class="cl-box" id="cl-pwform">
+    <b style="font-size:17px">パスワードを変える</b>
+    <label class="f">今のパスワード<input class="inp" id="cl-pw0" type="password" autocomplete="current-password" required></label>
+    <label class="f">新しいパスワード <small class="k">6文字以上</small><input class="inp" id="cl-pw1" type="password" autocomplete="new-password" minlength="6" required></label>
+    <label class="f">新しいパスワード（もう一度）<input class="inp" id="cl-pw2" type="password" autocomplete="new-password" minlength="6" required></label>
+    <label class="row" style="gap:6px;font-size:14px"><input type="checkbox" id="cl-pwshow"> パスワードを表示する</label>
+    <div class="cl-msg" id="cl-pwmsg" role="alert"></div>
+    <div class="row" style="gap:10px"><button class="btn primary" type="submit" id="cl-pwgo">変える</button><button class="btn" type="button" data-cact="pwclose">やめる</button></div>
+  </form>`;
+  document.body.appendChild(o);
+  document.getElementById('cl-pwshow').onchange = e => ['cl-pw0', 'cl-pw1', 'cl-pw2'].forEach(id => document.getElementById(id).type = e.target.checked ? 'text' : 'password');
+  document.getElementById('cl-pw0').focus();
+}
+async function changePw() {
+  const p0 = document.getElementById('cl-pw0').value, p1 = document.getElementById('cl-pw1').value, p2 = document.getElementById('cl-pw2').value;
+  const msg = document.getElementById('cl-pwmsg'), go = document.getElementById('cl-pwgo');
+  if (p1.length < 6) { msg.textContent = '新しいパスワードは6文字以上にしてください'; return; }
+  if (p1 !== p2) { msg.textContent = '新しいパスワードが2つで違っています'; return; }
+  if (p1 === p0) { msg.textContent = '今のパスワードと同じです'; return; }
+  go.disabled = true; msg.textContent = '変えています…';
+  try {
+    const u = auth.currentUser;
+    await u.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(u.email, p0));   // 本人か確かめてから
+    await u.updatePassword(p1);
+    document.getElementById('cl-pwdlg').remove();
+    A.toast('パスワードを変えました。次のログインから新しいパスワードです');
+  } catch (e) {
+    msg.textContent = /invalid-credential|wrong-password/.test(e.code || '') ? '今のパスワードが違います' : errText(e);
+    go.disabled = false;
+  }
+}
 
 /* ---------- 従業員（メンバー）の管理：管理者だけ ---------- */
 const blank = () => ({ email: '', name: '', role: 'driver', vehicle: '', license: '', pw: '' });
@@ -378,6 +415,8 @@ function onClick(e) {
   }
   if (a === 'madd') { addMember(); return; }
   if (a === 'photo') { showPhoto(b.dataset.id); return; }
+  if (a === 'pwopen') { pwDialog(); return; }
+  if (a === 'pwclose') { document.getElementById('cl-pwdlg')?.remove(); return; }
   if (a === 'medit') { const m = C.members.find(x => x.email === b.dataset.id); C.edit = { email: m.email, name: m.name || '', role: m.role, vehicle: m.vehicle || '', license: m.license || '' }; C.confirmDel = null; }
   else if (a === 'mcancel') C.edit = null;
   else if (a === 'msave') {
@@ -407,6 +446,9 @@ function injectCSS() {
   .cl-box .inp{font-size:16px}
   .cl-msg{min-height:1.2em;color:var(--bad);font-size:14px}
   .cl-link{background:none;border:0;color:var(--info);text-decoration:underline;font:inherit;font-size:13px;padding:4px;cursor:pointer;align-self:center}
+  #cl-pwdlg{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.45);overflow:auto;padding:16px}
+  #cl-pwdlg .cl-box{margin-top:8vh}
+  #data-note .cl-link + .cl-link{margin-left:10px}
   #cl-photo{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.85);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:16px;color:#fff}
   #cl-photo img{max-width:100%;max-height:85vh;border-radius:8px}
   #cl-photo .cap,#cl-photo .k{color:#fff;font-size:14px}
