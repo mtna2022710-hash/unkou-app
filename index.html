@@ -197,6 +197,50 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 .checks{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:6px;font-size:13px}
 .checks span{display:flex;gap:6px;align-items:center}
 .ok-t{color:var(--ok);font-weight:700} .bad-t{color:var(--bad);font-weight:700}
+/* 親（管理）のPC画面は、全体を大きめにして見やすく（スクロールが少し増えてもよい） */
+.admin{max-width:1440px;grid-template-columns:230px minmax(0,1fr);gap:20px;font-size:17px}
+.admin .side{padding:12px}
+.admin .side .brand{font-size:19px;padding:10px 12px 14px}
+.admin .side button{font-size:17px;padding:14px 12px}
+.admin .main{gap:18px}
+.admin .main h2{font-size:28px}
+.admin .k{font-size:15px}
+.admin .pill{font-size:14px;padding:4px 11px}
+.admin .chip{font-size:16px;padding:9px 16px}
+.admin .btn{font-size:17px;min-height:52px}
+.admin .card{padding:18px}
+.admin .dcards{grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px}
+.admin .dcard{padding:16px;gap:10px;font-size:17px}
+.admin table{font-size:17px}
+.admin th,.admin td{padding:14px 16px}
+.admin th{font-size:15px}
+.admin td{white-space:normal;min-width:4.5em}
+.admin td:first-child,.admin td:last-child,.admin td.num,.admin th{white-space:nowrap}
+.admin .dcard .pill{white-space:normal;line-height:1.4}
+.admin table.board td:nth-child(2){min-width:9em}
+.admin table.board td:nth-child(3){min-width:10em}
+.admin td .sub{font-size:15px;max-width:340px}
+.admin .main select{font-size:16px;padding:8px 10px;border-radius:8px}
+.admin td select{font-size:16px;padding:9px 10px}
+.admin .mini{font-size:15px;padding:7px 12px}
+.admin label.f{font-size:16px}
+.admin .fgrid{grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px}
+.admin .fgrid label.f .inp,.admin .lines .inp,.admin .inp{font-size:17px;padding:12px}
+.admin .line .x{width:48px;height:48px}
+.admin .checks{font-size:15px;grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}
+.admin .alert{font-size:16px}
+.admin .section-t{font-size:15px}
+.admin .msg .who{font-size:14px}
+.admin .msg .bub{font-size:17px}
+.admin .chat-quick .chip{font-size:15px}
+.admin .chat-in textarea{font-size:17px}
+.admin .new-badge{font-size:14px}
+.admin .drop{padding:36px}
+/* 上の帯も、管理画面のときは大きめ */
+.wrap:has(.admin) .switch{max-width:1440px}
+.wrap:has(.admin) .seg button{font-size:16px;padding:9px 16px}
+.wrap:has(.admin) .tag-demo{font-size:14px;padding:4px 10px}
+.wrap:has(.admin) .switch .note,.wrap:has(.admin) #me-wrap select{font-size:15px}
 @media (max-width:860px){
   .admin{grid-template-columns:minmax(0,1fr)}
   .side{position:static;flex-direction:row;overflow-x:auto;padding:6px}
@@ -278,7 +322,7 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script src="firebase-config.js?v=1"></script>
-<script src="cloud.js?v=3"></script>
+<script src="cloud.js?v=4"></script>
 <script>
 (() => {
 // 試作のダミーデータは 11/25 の想定。本物のCSVを取り込んだら、本当の今日の日付で動く（useRealDates）
@@ -825,6 +869,8 @@ function renderDriver(){
 }
 
 /* =================== 管理画面 =================== */
+// 住所の番地（1-4-2 など）は途中で折り返さない
+const keepNo = h => h.replace(/([0-9０-９]+(?:[-－‐ー−][0-9０-９]+)+)/g, '<span style="white-space:nowrap">$1</span>');
 function aBoard(){
   const date = S.a.date;
   const all = stopsOf(date);
@@ -848,13 +894,13 @@ function aBoard(){
     </button>
   </div>
   <div class="row between" style="flex-wrap:wrap"><span class="k">${S.a.driver==='all'?'全員':S.a.driver==='none'?'未割り当て':esc(drv(S.a.driver).name)}の届け先 ${shown.length}軒</span>${S.a.driver!=='all'?`<button class="chip" data-act="afilter" data-id="all">全員を表示</button>`:''}</div>
-  <div class="tblwrap"><table>
+  <div class="tblwrap"><table class="board">
     <thead><tr><th>状態</th><th>送り先</th><th>住所</th><th>区分</th><th class="num">品目</th><th class="num">重量</th><th>ドライバー</th></tr></thead>
     <tbody>${shown.map(s=>`<tr>
       <td>${s.done?`<span class="pill p-ok">完了 ${esc(s.doneAt)}</span>`:'<span class="pill p-muted">配送中</span>'}</td>
       <td><b>${esc(s.dest)}</b> ${s.items.some(i=>i.manual)?'<span class="pill p-acc">手入力</span>':''}<span class="sub">${s.area?`${esc(s.area)}・`:''}${s.site?`${esc(s.site)}・`:''}伝票 ${s.orders.length}件</span>
         ${s.items.some(i=>i.manual) && !isShipper() ? (S.a.confirmDel===s.key ? `<span class="row" style="gap:6px;margin-top:6px"><button class="mini danger" data-act="delmanual" data-key="${esc(s.key)}">手入力分を削除する</button><button class="mini" data-act="canceldel">やめる</button></span>` : `<button class="mini" style="margin-top:6px" data-act="askdel" data-key="${esc(s.key)}">手入力分を削除</button>`) : ''}</td>
-      <td>${esc(s.addr1.replace(/^大阪府/,''))}${s.addr2?`<span class="sub">${esc(s.addr2)}</span>`:''}</td>
+      <td>${keepNo(esc(s.addr1.replace(/^大阪府/,'')))}${s.addr2?`<span class="sub">${esc(s.addr2)}</span>`:''}</td>
       <td>${esc(s.kind)}</td><td class="num">${s.items.length}</td><td class="num">${kg(s.kg)} kg</td>
       <td>${isShipper() ? (s.driver ? esc(drv(s.driver)?.name ?? '') : '<span class="pill p-bad">未割り当て</span>') : `<select class="${s.driver?'':'unassigned'}" data-assign="${esc(s.key)}" aria-label="ドライバー"><option value="">未割り当て</option>${S.drivers.map(d=>`<option value="${d.id}" ${d.id===s.driver?'selected':''}>${esc(d.name)}</option>`).join('')}</select>`}</td>
     </tr>`).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted)">該当なし</td></tr>'}</tbody>

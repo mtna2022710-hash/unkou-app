@@ -459,6 +459,7 @@ function injectCSS() {
   #cl-pwdlg{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.45);overflow:auto;padding:16px}
   #cl-pwdlg .cl-box{margin-top:8vh}
   #data-note .cl-link + .cl-link{margin-left:10px}
+  .wrap:has(.admin) #data-note .cl-link{font-size:15px}
   #cl-photo{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.85);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:16px;color:#fff}
   #cl-photo img{max-width:100%;max-height:85vh;border-radius:8px}
   #cl-photo .cap,#cl-photo .k{color:#fff;font-size:14px}
