@@ -17,6 +17,7 @@ const ROLE = { admin: '管理者', driver: 'ドライバー', shipper: '荷主�
 let A = null, db = null, auth = null, unsubs = [], ready = { members: false, items: false }, pendingRender = false;
 const C = window.Cloud = { on: false, role: null, email: null, name: '', members: [], form: null, edit: null, confirmDel: null, busy: false };
 
+const drives = m => m.role === 'driver' || (m.role === 'admin' && m.alsoDriver === true);   // 管理者でも「ドライバーも兼ねる」なら運転する人
 const pad = n => String(n).padStart(2, '0');
 const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const daysAgo = n => { const d = new Date(); d.setDate(d.getDate() - n); return ymd(d); };
@@ -105,19 +106,25 @@ function enter() {
   S.view = C.role === 'driver' ? 'driver' : 'admin';
   if (C.role === 'driver') S.me = C.email;
   if (C.role === 'shipper' || !['board', 'add', 'import', 'records', 'master'].includes(S.a.page)) S.a.page = 'board';
-  let first = true;
+  let first = true, firstMembers = true;
   document.body.dataset.role = C.role;
 
   unsubs.push(db.collection('members').onSnapshot(qs => {
     C.members = qs.docs.map(d => ({ ...d.data(), email: d.id })).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ja'));
-    S.drivers = C.members.filter(m => m.role === 'driver').map(m => ({ id: m.email, name: m.name || m.email, vehicle: m.vehicle || '', license: m.license || '', role: 'ドライバー' }));
-    S.staff = C.members.filter(m => m.role !== 'driver').map(m => ({ name: m.name || m.email, role: ROLE[m.role] || m.role }));
+    S.drivers = C.members.filter(drives).map(m => ({ id: m.email, name: m.name || m.email, vehicle: m.vehicle || '', license: m.license || '', role: m.role === 'admin' ? '管理者・ドライバー' : 'ドライバー' }));
+    const self = S.drivers.findIndex(d => d.id === C.email); if (self > 0) S.drivers.unshift(...S.drivers.splice(self, 1));   // 自分をいちばん上に
+    S.staff = C.members.filter(m => !drives(m)).map(m => ({ name: m.name || m.email, role: ROLE[m.role] || m.role }));
     S.drivers.forEach(d => { if (d.vehicle && !S.vehicles.find(v => v.no === d.vehicle)) S.vehicles.push({ no: d.vehicle, meter: 0 }); });
     const mine = C.members.find(m => m.email === C.email);
     if (!mine) { auth.signOut(); return; }                       // 登録を消されたらログアウト
     if (mine.role !== C.role) { location.reload(); return; }     // 役割が変わったら入り直す
     C.name = mine.name || C.email;
     if (C.role !== 'driver' && !S.drivers.find(d => d.id === S.me)) S.me = S.drivers[0]?.id || '';
+    // 管理者でドライバーも兼ねる人は、スマホで開いたら自分のドライバー画面から始める
+    const selfDrives = C.role === 'admin' && drives(mine);
+    if (selfDrives && (firstMembers || !C.selfDrives)) S.me = C.email;   // 兼ねるようにした時も、自分の画面を最初に
+    if (selfDrives && firstMembers && !matchMedia('(min-width: 1000px)').matches) S.view = 'driver';
+    C.selfDrives = selfDrives; firstMembers = false;
     if (C.role !== 'shipper') readMarks();
     ready.members = true; rerender();
   }, e => A.toast('メンバーを読み込めません：' + errText(e))));
@@ -224,7 +231,7 @@ C.sendChat = msg => {
   const d = new Date(), at = Date.now();
   msg.at = at; msg.name = C.role === 'admin' ? '管理（' + C.name + '）' : C.name;
   db.collection('chat').add({ from: msg.from, name: msg.name, t: msg.t, text: msg.text, at, date: `${ymd(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}` }).catch(e => A.toast('送れませんでした：' + errText(e)));
-  markAt(msg.from, at);
+  markAt(msg.from, at); if (C.role === 'admin' && A.S.me) markAt(A.S.me, at);
 };
 const readKey = id => `mu.read.${C.email}.${id}`;
 function markAt(id, at) { try { localStorage.setItem(readKey(id), String(at)); } catch (e) {} }
@@ -307,7 +314,7 @@ C.topbar = function () {
   document.getElementById('data-tag').textContent = `${C.name}（${ROLE[C.role]}）`;
   document.getElementById('data-note').innerHTML = `<button class="cl-link" data-cact="pwopen">パスワードを変える</button><button class="cl-link" data-cact="logout">ログアウト</button>`;
   document.getElementById('me-wrap').innerHTML = C.role === 'admin' && S.view === 'driver' && S.drivers.length
-    ? `<label class="note"><select id="me" aria-label="ドライバー切替">${S.drivers.map(d => `<option value="${esc(d.id)}" ${d.id === S.me ? 'selected' : ''}>${esc(d.name)}さんの画面を見る</option>`).join('')}</select></label>` : '';
+    ? `<label class="note"><select id="me" aria-label="ドライバー切替">${S.drivers.map(d => `<option value="${esc(d.id)}" ${d.id === S.me ? 'selected' : ''}>${d.id === C.email ? '自分（' + esc(d.name) + '）のドライバー画面' : esc(d.name) + 'さんの画面を見る'}</option>`).join('')}</select></label>` : '';
 };
 C.noDriver = () => `<div class="cl-box"><b>ドライバーがまだ登録されていません</b><div class="k">「従業員・車両」でドライバーを登録すると、ここでドライバーの画面を確かめられます。</div></div>`;
 
@@ -349,7 +356,7 @@ async function changePw() {
 }
 
 /* ---------- 従業員（メンバー）の管理：管理者だけ ---------- */
-const blank = () => ({ email: '', name: '', role: 'driver', vehicle: '', license: '', pw: '' });
+const blank = () => ({ email: '', name: '', role: 'driver', alsoDriver: false, vehicle: '', license: '', pw: '' });
 C.membersHTML = function () {
   const f = C.form || (C.form = blank()), rows = C.members;
   const roleSel = (attr, v) => `<select class="inp" ${attr}>${Object.entries(ROLE).map(([k, n]) => `<option value="${k}" ${v === k ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
@@ -358,11 +365,11 @@ C.membersHTML = function () {
   <div class="tblwrap"><table><thead><tr><th>氏名</th><th>メールアドレス</th><th>役割</th><th>担当車両</th><th>免許証の有効期限</th><th></th></tr></thead><tbody>
   ${rows.map(m => C.edit && C.edit.email === m.email ? `<tr>
       <td><input class="inp" data-ce="name" value="${esc(C.edit.name)}"></td><td>${esc(m.email)}</td>
-      <td>${m.email === C.email ? ROLE[m.role] : roleSel('data-ce="role"', C.edit.role)}</td>
+      <td>${m.email === C.email ? ROLE[m.role] : roleSel('data-ce="role"', C.edit.role)}${(m.email === C.email ? m.role : C.edit.role) === 'admin' ? `<label class="row" style="gap:6px;font-size:13px;margin-top:6px"><input type="checkbox" data-ce="alsoDriver" ${C.edit.alsoDriver ? 'checked' : ''}> ドライバーも兼ねる</label>` : ''}</td>
       <td><input class="inp" data-ce="vehicle" value="${esc(C.edit.vehicle)}" style="width:90px"></td>
       <td><input class="inp" data-ce="license" type="date" value="${esc(C.edit.license)}"></td>
       <td class="row" style="gap:6px"><button class="mini" data-cact="msave">保存</button><button class="mini" data-cact="mcancel">やめる</button></td></tr>`
-    : `<tr><td><b>${esc(m.name || '')}</b></td><td>${esc(m.email)}</td><td>${esc(ROLE[m.role] || m.role)}</td><td>${esc(m.vehicle || '')}</td><td>${m.license ? esc(m.license.replace(/-/g, '/')) : ''}</td>
+    : `<tr><td><b>${esc(m.name || '')}</b></td><td>${esc(m.email)}</td><td>${esc(ROLE[m.role] || m.role)}${drives(m) && m.role === 'admin' ? '・ドライバー' : ''}</td><td>${esc(m.vehicle || '')}</td><td>${m.license ? esc(m.license.replace(/-/g, '/')) : ''}</td>
       <td class="row" style="gap:6px"><button class="mini" data-cact="medit" data-id="${esc(m.email)}">直す</button>${m.email === C.email ? '' : C.confirmDel === m.email
         ? `<button class="mini danger" data-cact="mdel" data-id="${esc(m.email)}">本当に外す</button><button class="mini" data-cact="mdelno">やめる</button>`
         : `<button class="mini" data-cact="mdelask" data-id="${esc(m.email)}">外す</button>`}</td></tr>`).join('')}
@@ -371,7 +378,7 @@ C.membersHTML = function () {
     <div class="fgrid">
       <label class="f">メールアドレス <span class="req">必須</span><input class="inp" data-cf="email" type="email" value="${esc(f.email)}" placeholder="例 driver@example.com"></label>
       <label class="f">氏名 <span class="req">必須</span><input class="inp" data-cf="name" value="${esc(f.name)}" placeholder="CSVの担当ドライバー名と同じ書き方"></label>
-      <label class="f">役割${roleSel('data-cf="role"', f.role)}</label>
+      <label class="f">役割${roleSel('data-cf="role"', f.role)}${f.role === 'admin' ? `<label class="row" style="gap:6px;font-size:13px;margin-top:4px"><input type="checkbox" data-cf="alsoDriver" ${f.alsoDriver ? 'checked' : ''}> ドライバーも兼ねる</label>` : ''}</label>
       <label class="f">担当車両<input class="inp" data-cf="vehicle" value="${esc(f.vehicle)}" placeholder="例 1155"></label>
       <label class="f">免許証の有効期限<input class="inp" data-cf="license" type="date" value="${esc(f.license)}"></label>
       <label class="f">最初のパスワード<input class="inp" data-cf="pw" type="text" autocomplete="off" value="${esc(f.pw)}" placeholder="6文字以上"></label>
@@ -394,7 +401,7 @@ async function addMember() {
       try { await sub.auth().createUserWithEmailAndPassword(email, f.pw); await sub.auth().signOut(); }
       catch (e) { if (/email-already-in-use/.test(e.code || '')) note = '（ログインはもうあったので、パスワードは変わっていません）'; else throw e; }
     }
-    await db.collection('members').doc(email).set({ name, role: f.role, vehicle: f.vehicle.trim(), license: f.license || '' });
+    await db.collection('members').doc(email).set({ name, role: f.role, alsoDriver: f.role === 'admin' && !!f.alsoDriver, vehicle: f.vehicle.trim(), license: f.license || '' });
     A.toast(`${name}さんを登録しました${note}`);
     C.form = blank();
   } catch (e) { A.toast('登録できませんでした：' + errText(e)); }
@@ -417,12 +424,13 @@ function onClick(e) {
   if (a === 'photo') { showPhoto(b.dataset.id); return; }
   if (a === 'pwopen') { pwDialog(); return; }
   if (a === 'pwclose') { document.getElementById('cl-pwdlg')?.remove(); return; }
-  if (a === 'medit') { const m = C.members.find(x => x.email === b.dataset.id); C.edit = { email: m.email, name: m.name || '', role: m.role, vehicle: m.vehicle || '', license: m.license || '' }; C.confirmDel = null; }
+  if (a === 'medit') { const m = C.members.find(x => x.email === b.dataset.id); C.edit = { email: m.email, name: m.name || '', role: m.role, alsoDriver: m.alsoDriver === true, vehicle: m.vehicle || '', license: m.license || '' }; C.confirmDel = null; }
   else if (a === 'mcancel') C.edit = null;
   else if (a === 'msave') {
     const ed = C.edit; if (!ed.name.trim()) { A.toast('氏名を入れてください'); return; }
     const data = { name: ed.name.trim(), vehicle: ed.vehicle.trim(), license: ed.license || '' };
     if (ed.email !== C.email) data.role = ed.role;
+    data.alsoDriver = (data.role || C.members.find(x => x.email === ed.email)?.role) === 'admin' && !!ed.alsoDriver;
     db.collection('members').doc(ed.email).update(data).then(() => A.toast('直しました'), err => A.toast('保存できませんでした：' + errText(err)));
     C.edit = null;
   }
@@ -433,8 +441,10 @@ function onClick(e) {
 }
 function onInput(e) {
   const el = e.target;
-  if (el.dataset.cf && C.form) C.form[el.dataset.cf] = el.value;
-  if (el.dataset.ce && C.edit) C.edit[el.dataset.ce] = el.value;
+  const v = el.type === 'checkbox' ? el.checked : el.value;
+  if (el.dataset.cf && C.form) C.form[el.dataset.cf] = v;
+  if (el.dataset.ce && C.edit) C.edit[el.dataset.ce] = v;
+  if (e.type === 'change' && (el.dataset.cf === 'role' || el.dataset.ce === 'role')) A.render();
 }
 
 function injectCSS() {

@@ -278,7 +278,7 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script src="firebase-config.js?v=1"></script>
-<script src="cloud.js?v=2"></script>
+<script src="cloud.js?v=3"></script>
 <script>
 (() => {
 // 試作のダミーデータは 11/25 の想定。本物のCSVを取り込んだら、本当の今日の日付で動く（useRealDates）
@@ -574,8 +574,8 @@ function yoizumiCard(){
   </div>`;
 }
 const QUICK = ['了解しました','今から向かいます','少し遅れます','完了しました','電話ください'];
-const firstUnread = id => { const from = S.lastRead[id] ?? 0; const i = S.chat.findIndex((m,j) => j >= from && m.from !== id); return i; };
-const unreadOf = id => S.chat.slice(S.lastRead[id] ?? 0).filter(m => m.from !== id).length;
+const firstUnread = id => { const from = S.lastRead[id] ?? 0; const i = S.chat.findIndex((m,j) => j >= from && !isMine(m, id)); return i; };
+const unreadOf = id => S.chat.slice(S.lastRead[id] ?? 0).filter(m => !isMine(m, id)).length;
 function readChat(id){ if (!unreadOf(id)) return; S.lastRead[id] = S.chat.length; if (CL()) Cloud.markRead(id); document.querySelector('.new-badge')?.remove(); }
 const DEMO_IN = [
   {from:'admin', text:'【至急】東和ルーフさん、受付が14時で閉まるそうです。先に回れますか？'},
@@ -583,13 +583,15 @@ const DEMO_IN = [
   {from:'admin', text:'明日の吹田は山田さんにお願いします。'},
 ];
 const whoName = f => f === 'admin' ? '管理' : (drv(f)?.name ?? f);
+// 自分の発言か（管理者は、ドライバー画面を見ているときも「管理」として送るので、それも自分の発言）
+const isMine = (m, meId) => m.from === meId || (CL() && Cloud.role === 'admin' && m.from === 'admin');
 function chatBox(meId, tall){
   return `
   <section class="card chat" aria-label="連絡チャット">
     <div class="chat-h"><span class="row" style="gap:8px">${unreadOf(meId) ? `<button class="new-badge" data-act="readchat" aria-label="新着メッセージ ${unreadOf(meId)}件"><i></i>新着 ${unreadOf(meId)}件</button>` : ''}<b>連絡チャット</b></span><span class="pill p-muted">全員</span></div>
     <div class="chat-list" ${tall?'style="max-height:60vh;min-height:360px"':''}>
-      ${S.chat.map((m,i) => `${i === firstUnread(meId) ? '<div class="new-line"><span>ここから新着</span></div>' : ''}<div class="msg ${m.from===meId?'mine':''} ${m.from==='admin'?'from-admin':''}">
-        <span class="who">${m.from===meId?'':esc(m.name || whoName(m.from))+'　'}${esc(m.t)}</span>
+      ${S.chat.map((m,i) => `${i === firstUnread(meId) ? '<div class="new-line"><span>ここから新着</span></div>' : ''}<div class="msg ${isMine(m, meId)?'mine':''} ${m.from==='admin'?'from-admin':''}">
+        <span class="who">${isMine(m, meId)?'':esc(m.name || whoName(m.from))+'　'}${esc(m.t)}</span>
         <span class="bub">${esc(m.text)}</span></div>`).join('') || '<div class="k" style="text-align:center;margin:auto">まだメッセージはありません</div>'}
     </div>
     <div class="chat-quick" role="group" aria-label="定型文">${QUICK.map(q=>`<button class="chip" data-act="quick" data-text="${esc(q)}">${esc(q)}</button>`).join('')}</div>
