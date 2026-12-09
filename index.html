@@ -192,6 +192,14 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 .req{color:var(--bad);font-weight:700}
 .mini{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:5px 10px;font-size:12px;font-weight:700;color:var(--muted)}
 .mini.danger{border-color:var(--bad);color:var(--bad);background:var(--bad-soft)}
+/* 確認印（電子印）：朱色の縦長の丸にフルネームを縦書き */
+.seal{display:inline-flex;align-items:center;justify-content:center;width:36px;height:56px;border:2px solid #C8302A;border-radius:50%;color:#C8302A;flex:none}
+.seal-in{writing-mode:vertical-rl;font-weight:700;line-height:1.05;letter-spacing:-.5px;font-family:"Hiragino Mincho ProN","Yu Mincho","YuMincho",serif}
+.stampc{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.stampc .k{font-size:12px;line-height:1.5}
+.p-new{background:var(--bad);color:#fff}
+.mini-link{border:0;background:none;color:var(--info);text-decoration:underline;font:inherit;font-size:12px;padding:0 2px;cursor:pointer}
+.mini.stampbtn{border-color:#C8302A;color:#C8302A;white-space:nowrap}
 .drop{border:2px dashed var(--line);border-radius:var(--r);background:var(--surface);padding:28px;text-align:center;display:flex;flex-direction:column;gap:10px;align-items:center}
 .drop.over{border-color:var(--accent);background:var(--accent-soft)}
 .checks{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:6px;font-size:13px}
@@ -322,7 +330,7 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script src="firebase-config.js?v=1"></script>
-<script src="cloud.js?v=4"></script>
+<script src="cloud.js?v=5"></script>
 <script>
 (() => {
 // 試作のダミーデータは 11/25 の想定。本物のCSVを取り込んだら、本当の今日の日付で動く（useRealDates）
@@ -711,11 +719,50 @@ function dComplete(key){
   </div>
   <div class="fixbar"><button id="do-complete" class="btn ok block" data-act="docomplete" data-key="${esc(key)}">${I.check}完了にする</button></div>`;
 }
+/* ---------- 確認印（運行管理者・整備管理者などの役職がある人だけ押せる） ----------
+   点呼 → 運行管理者・運行管理補助者 / 点検・整備 → 整備管理者・整備管理補助者 */
+const POSTS = ['運行管理者','運行管理補助者','整備管理者','整備管理補助者'];
+const STAMP_BY = {rollcalls:['運行管理者','運行管理補助者'], maint:['整備管理者','整備管理補助者']};
+const myPosts = () => CL() ? (Cloud.posts || []) : [];
+const canStamp = coll => myPosts().some(p => STAMP_BY[coll].includes(p));
+const stampPost = coll => POSTS.find(p => myPosts().includes(p) && STAMP_BY[coll].includes(p));
+function seal(st){
+  const n = String(st.name || '').replace(/\s/g, ''), fs = n.length <= 3 ? 12 : n.length === 4 ? 10.5 : n.length === 5 ? 9 : 7.5;
+  return `<span class="seal" role="img" aria-label="${esc(st.post)} ${esc(st.name)}の確認印"><span class="seal-in" style="font-size:${fs}px">${esc(n)}</span></span>`;
+}
+function stampCell(coll, r){
+  if (r.stamp) return `<span class="stampc">${seal(r.stamp)}<span class="k">${esc(r.stamp.post)}<br>${esc(String(r.stamp.at || '').slice(5).replace('-','/'))}${CL() && r.stamp.by === Cloud.email ? ` <button class="mini-link" data-act="unstamp" data-coll="${coll}" data-id="${esc(r.id)}">取消</button>` : ''}</span></span>`;
+  if (canStamp(coll) && r.id && r.driver !== Cloud.email) return `<button class="mini stampbtn" data-act="stamp" data-coll="${coll}" data-id="${esc(r.id)}">印を押す</button>`;
+  return `<span class="k">${CL() && canStamp(coll) && r.driver === Cloud.email ? '未確認（自分の記録はほかの人が押す）' : '未確認'}</span>`;
+}
+// まだ印のない記録（この画面に読み込んでいる分）
+const unstamped = coll => (S[coll] || []).filter(r => !r.stamp && r.id && (coll !== 'maint' || r.date.slice(0,10) >= KEEP_FROM));
+const stampable = coll => unstamped(coll).filter(r => !CL() || r.driver !== Cloud.email);   // 自分の記録には押せない
+function doStamp(coll, ids, on){
+  if (!CL() || !canStamp(coll)) return;
+  const st = on ? {by:Cloud.email, name:Cloud.name, post:stampPost(coll), at:`${TODAY} ${now()}`} : null;
+  const rs = ids.map(id => S[coll].find(r => r.id === id)).filter(r => r && (on ? !r.stamp && r.driver !== Cloud.email : r.stamp?.by === Cloud.email));
+  if (!rs.length) return;
+  rs.forEach(r => { r.stamp = st; });
+  Cloud.stamp(coll, rs.map(r => r.id), st);
+  toast(on ? `確認印を押しました（${rs.length}件）` : '確認印を取り消しました');
+}
+function dStamp(){
+  const name = id => esc(drv(id)?.name ?? id);
+  const sec = (coll, title, row) => { if (!canStamp(coll)) return ''; const list = stampable(coll);
+    return `<div class="section-t">${title}　未確認 ${list.length}件</div>
+    ${list.length > 1 ? `<button class="btn block" data-act="stampall" data-coll="${coll}" data-ids="${esc(list.map(r => r.id).join(','))}" style="border-color:#C8302A;color:#C8302A">${list.length}件すべてに確認印を押す</button>` : ''}
+    <div class="card" style="padding:4px 14px">${list.map(r => `<div class="log"><span>${row(r)}</span><span>${stampCell(coll, r)}</span></div>`).join('') || '<div class="log">未確認の記録はありません</div>'}</div>
+    ${(done => done.length ? `<div class="section-t">${title}　自分が押した印（2日以内）</div><div class="card" style="padding:4px 14px">${done.map(r => `<div class="log"><span>${row(r)}</span><span>${stampCell(coll, r)}</span></div>`).join('')}</div>` : '')((S[coll] || []).filter(r => r.stamp?.by === Cloud.email && String(r.stamp.at) >= (d => (d.setDate(d.getDate() - 1), localDate(d)))(new Date(TODAY + 'T00:00:00'))))}`; };
+  return `<div class="k">印には「${esc(Cloud.name)}」（従業員の登録の氏名）が入ります。押した印は、自分の分だけ取り消せます。自分の記録には押せません（ほかの管理者が押します）。</div>
+  ${sec('rollcalls', '点呼', r => `<b>${esc(r.date.slice(5).replace('-','/'))} ${name(r.driver)}</b> ${r.kind === '出庫' ? '<span class="pill p-info">出庫</span>' : '<span class="pill p-bad">帰庫</span>'}<br><span class="k">${esc(r.vehicle)}・体調 ${esc(r.health)}${r.kind === '出庫' ? `・点検 ${esc(r.check || '—')}` : ''}${r.meter ? `・${Number(r.meter).toLocaleString()}km` : ''}</span>${r.photoId ? `<br><button class="mini" data-cact="photo" data-id="${esc(r.photoId)}">アルコールの写真を見る</button>` : ''}`)}
+  ${sec('maint', '点検・整備', r => `<b>${esc(r.date.slice(0,10).replace(/-/g,'/'))} ${name(r.driver)}</b><br><span class="k">${esc(r.vehicle)}・${esc(maintName(r))}・${esc(maintNote(r))}</span>`)}`;
+}
 function dRecords(){
-  const mine = [...S.rollcalls.filter(r=>r.driver===S.me).map(r=>({t:r.date, a:`${r.kind}点呼`, b:`アルコール ${r.alcPhoto?'写真あり':(r.alc||'—')}・${r.health}`})),
+  const mine = [...S.rollcalls.filter(r=>r.driver===S.me).map(r=>({t:r.date, a:`${r.kind}点呼`, b:`アルコール ${r.alcPhoto?'写真あり':(r.alc||'—')}・${r.health}${r.stamp?'・確認印あり':''}`})),
                 ...S.fuels.filter(r=>r.driver===S.me).map(r=>({t:r.date, a:'給油', b:`${r.liters}L・${(Math.round((r.meter-r.prev)/r.liters*100)/100).toFixed(2)} km/L`})),
                 ...S.reports.filter(r=>r.driver===S.me).map(r=>({t:r.date, a:r.type, b:r.place})),
-                ...S.maint.filter(r=>r.driver===S.me).map(r=>({t:r.date, a:maintName(r), b:maintNote(r)}))].sort((x,y)=>y.t.localeCompare(x.t)).slice(0,8);
+                ...S.maint.filter(r=>r.driver===S.me).map(r=>({t:r.date, a:maintName(r), b:maintNote(r) + (r.stamp?'・確認印あり':'')}))].sort((x,y)=>y.t.localeCompare(x.t)).slice(0,8);
   const due = maintDue(drv(S.me).vehicle).length;
   return `
   <div class="tiles">
@@ -724,6 +771,7 @@ function dRecords(){
     <button class="tile" data-act="form" data-kind="給油">${I.fuel}<b>給油</b><span>燃費は自動で計算</span></button>
     <button class="tile" data-act="form" data-kind="報告">${I.warn}<b>事故・ヒヤリ報告</b><span>写真つきで送る</span></button>
     <button class="tile" data-act="maint" ${due?'style="border-color:var(--bad)"':''}>${I.oil}<b>点検・整備</b>${due ? `<span class="pill p-bad">期限が来ている ${due}件</span>` : '<span>オイル・バッテリー・タイヤなど</span>'}</button>
+    ${canStamp('rollcalls') || canStamp('maint') ? (n => `<button class="tile" data-act="stamplist" ${n ? 'style="border-color:#C8302A"' : ''}><span class="seal" aria-hidden="true" style="width:26px;height:38px"><span class="seal-in" style="font-size:10px">確認</span></span><b>確認印</b>${n ? `<span class="pill p-new">未確認 ${n}件</span>` : '<span>点呼・点検の記録を確認する</span>'}</button>`)((canStamp('rollcalls') ? stampable('rollcalls').length : 0) + (canStamp('maint') ? stampable('maint').length : 0)) : ''}
   </div>
   <div class="section-t">最近の記録</div>
   <div class="card" style="padding:4px 14px">${mine.map(m=>`<div class="log"><span><b>${esc(m.a)}</b><br><span class="k">${esc(m.b)}</span></span><span class="k" style="text-align:right">${esc(m.t.slice(5).replace('-','/'))}</span></div>`).join('') || '<div class="log">まだありません</div>'}</div>`;
@@ -847,6 +895,7 @@ function renderDriver(){
   else if (sc?.type === 'complete'){ title = '配達完了の報告'; body = dComplete(sc.key); back = true; }
   else if (sc?.type === 'form'){ title = {出庫:'出庫点呼',帰庫:'帰庫点呼',給油:'給油の記録',報告:'事故・ヒヤリ報告'}[sc.kind]; body = dForm(sc.kind); back = true; }
   else if (sc?.type === 'maint'){ title = '点検・整備'; body = dMaint(); back = true; }
+  else if (sc?.type === 'stamp'){ title = '確認印'; body = dStamp(); back = true; }
   else if (sc?.type === 'mhist'){ title = '点検・整備の記録（1年6ヶ月分）'; body = dMaintHist(); back = true; }
   else if (sc?.type === 'mform'){ title = MAINT.find(d => d.k === sc.k).name; body = dMaintForm(sc.k); back = true; }
   else if (S.d.tab === 'stops'){ title = `${fmtDate(TODAY)} 配達リスト`; body = dStops(); }
@@ -982,6 +1031,15 @@ function aImport(){
       : `<button class="btn primary" data-act="applycsv" ${r.rows && !r.busy ?'':'disabled'}>${r.busy ? '取り込み中…' : 'この内容で取り込む'}</button>`}
   </div>` : ''}`;
 }
+/* ---------- 新着（管理画面の 点呼・給油・報告・点検 のタブ） ----------
+   この端末で最後にそのタブを開いた時より後に届いた記録の数。自分で入れた分は数えない */
+const NEWK = {rollcall:'rollcalls', fuel:'fuels', report:'reports', maint:'maint'};
+const seenKey = t => `mu.seen.${CL() ? Cloud.email : 'demo'}.${t}`;
+function seenAt(t){ let v = Number(localStorage.getItem(seenKey(t))); if (!v){ v = Date.now(); try { localStorage.setItem(seenKey(t), String(v)); } catch(e){} } return v; }
+function markSeen(t){ try { localStorage.setItem(seenKey(t), String(Date.now())); } catch(e){} }
+const recMs = r => r.upd && r.upd.toMillis ? r.upd.toMillis() : new Date(String(r.date).replace(' ', 'T')).getTime();
+function newCount(t){ const at = seenAt(t), me = CL() ? Cloud.email : ''; return (S[NEWK[t]] || []).filter(r => r.driver !== me && recMs(r) > at).length; }
+const newAll = () => Object.keys(NEWK).reduce((a, t) => a + newCount(t), 0);
 function aRecords(){
   const tab = S.a.recTab || 'rollcall', who = S.a.recDriver || 'all';
   const f = new Date(TODAY + 'T00:00:00'); f.setMonth(f.getMonth() - 1);
@@ -990,14 +1048,17 @@ function aRecords(){
   const span2y = S.a.maintSpan === '2y';
   const rcs = S.rollcalls.filter(inRange), fus = S.fuels.filter(inRange), rps = S.reports.filter(inRange), mts = S.maint.filter(r => span2y ? r.date.slice(0,10) >= KEEP_FROM && (who === 'all' || r.driver === who) : inRange(r));
   const dueAll = S.vehicles.reduce((a, v) => a + maintDue(v.no).length, 0);
+  const nw = {}; Object.keys(NEWK).forEach(t => { nw[t] = t === tab ? 0 : newCount(t); }); markSeen(tab);
+  const newPill = t => nw[t] ? ` <span class="pill p-new" style="padding:1px 8px" aria-label="新着${nw[t]}件">新着 ${nw[t]}</span>` : '';
+  const bulk = (coll, list) => { const u = list.filter(r => !r.stamp && r.id), m = u.filter(r => !CL() || r.driver !== Cloud.email); return u.length ? `<span class="pill p-warn">確認印まだ ${u.length}件</span>${canStamp(coll) && m.length > 1 ? `<button class="mini stampbtn" data-act="stampall" data-coll="${coll}" data-ids="${esc(m.map(r => r.id).join(','))}">表示中の未確認 ${m.length}件にまとめて押す</button>` : ''}` : ''; };
   const ymd = d => d.slice(5).replace('-','/');
   const name = id => esc(drv(id)?.name ?? id);
   let body = '';
   if (tab === 'rollcall'){
     const ng = rcs.filter(r => r.health !== '良好' || r.check === '要整備').length;
-    body = `<div class="row" style="gap:16px;flex-wrap:wrap"><span class="k">${rcs.length}件</span>${ng ? `<span class="pill p-warn">体調・点検で注意 ${ng}件</span>` : ''}</div>
-    <div class="tblwrap"><table><thead><tr><th>日時</th><th>ドライバー</th><th>車両</th><th>区分</th><th>アルコール</th><th>健康・睡眠</th><th>日常点検</th><th class="num">メーター</th></tr></thead>
-    <tbody>${rcs.map(r => `<tr><td>${esc(ymd(r.date))}</td><td>${name(r.driver)}</td><td>${esc(r.vehicle)}</td><td>${r.kind === '出庫' ? '<span class="pill p-info">出庫</span>' : '<span class="pill p-muted">帰庫</span>'}</td><td>${r.photoId && CL() ? `<button class="mini" data-cact="photo" data-id="${esc(r.photoId)}">写真を見る</button>` : r.alcPhoto ? '写真あり' : esc(r.alc || '—')}</td><td>${r.health === '良好' ? '良好' : `<span class="pill p-warn">${esc(r.health)}</span>`}</td><td>${r.kind === '出庫' ? (r.check === '要整備' ? '<span class="pill p-warn">要整備</span>' : esc(r.check || '—')) : ''}</td><td class="num">${r.meter ? Number(r.meter).toLocaleString() + ' km' : ''}</td></tr>`).join('') || '<tr><td colspan="8" style="text-align:center;color:var(--muted)">この期間の点呼はありません</td></tr>'}</tbody></table></div>`;
+    body = `<div class="row" style="gap:16px;flex-wrap:wrap"><span class="k">${rcs.length}件</span>${ng ? `<span class="pill p-warn">体調・点検で注意 ${ng}件</span>` : ''}${bulk('rollcalls', rcs)}</div>
+    <div class="tblwrap"><table><thead><tr><th>日時</th><th>ドライバー</th><th>車両</th><th>区分</th><th>アルコール</th><th>健康・睡眠</th><th>日常点検</th><th class="num">メーター</th><th>確認印</th></tr></thead>
+    <tbody>${rcs.map(r => `<tr><td>${esc(ymd(r.date))}</td><td>${name(r.driver)}</td><td>${esc(r.vehicle)}</td><td>${r.kind === '出庫' ? '<span class="pill p-info">出庫</span>' : '<span class="pill p-bad">帰庫</span>'}</td><td>${r.photoId && CL() ? `<button class="mini" data-cact="photo" data-id="${esc(r.photoId)}">写真を見る</button>` : r.alcPhoto ? '写真あり' : esc(r.alc || '—')}</td><td>${r.health === '良好' ? '良好' : `<span class="pill p-warn">${esc(r.health)}</span>`}</td><td>${r.kind === '出庫' ? (r.check === '要整備' ? '<span class="pill p-warn">要整備</span>' : esc(r.check || '—')) : ''}</td><td class="num">${r.meter ? Number(r.meter).toLocaleString() + ' km' : ''}</td><td>${stampCell('rollcalls', r)}</td></tr>`).join('') || '<tr><td colspan="9" style="text-align:center;color:var(--muted)">この期間の点呼はありません</td></tr>'}</tbody></table></div>`;
   } else if (tab === 'fuel'){
     const L = fus.reduce((a,r) => a + r.liters, 0), KM = fus.reduce((a,r) => a + (r.meter - r.prev), 0);
     body = `<div class="row" style="gap:16px;flex-wrap:wrap"><span class="k">${fus.length}件</span><span class="k">給油量 合計 <b style="color:var(--ink)">${L.toLocaleString()} L</b></span><span class="k">平均燃費 <b style="color:var(--ink)">${L ? (KM / L).toFixed(2) : '—'} km/L</b></span></div>
@@ -1009,10 +1070,10 @@ function aRecords(){
     body = `<div class="k">オイル交換 12,000kmごと（エレメントはオイル交換2回に1回、オイル交換の記録で一緒に入力）・バッテリー点検と空気圧点検 1ヶ月に1回・グリスアップ 2ヶ月に1回。期限が来たら、記録されるまでドライバーのホームにお知らせが出ます。</div>
     <div class="tblwrap"><table><thead><tr><th>車両</th><th class="num">今のメーター</th>${MAINT_LIST.map(d => `<th>${esc(d.name)}</th>`).join('')}</tr></thead>
     <tbody>${vs.map(v => `<tr><td><b>${esc(v.no)}</b><span class="sub">${esc(holder(v.no)?.name ?? '担当なし')}</span></td><td class="num">${curMeter(v.no).toLocaleString()} km</td>${MAINT_LIST.map(d => { const st = maintState(v.no, d), el = d.k === 'oil' ? maintState(v.no, MAINT[1]) : null; return `<td>${st.due || el?.due ? `<span class="pill p-bad">${d.km ? '交換' : '点検'}が必要</span>` : '<span class="pill p-ok">OK</span>'}<span class="sub">${esc(st.text)}</span><span class="sub">前回 ${st.last ? esc(st.last.date.slice(5,10).replace('-','/')) + (st.last.meter ? `・${Number(st.last.meter).toLocaleString()}km` : '') : 'なし'}</span>${el ? `<span class="sub">エレメント：${el.due ? '<b class="bad-t">交換が必要</b>' : esc(el.text)}</span>` : ''}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>
-    <div class="row between" style="flex-wrap:wrap;gap:8px;margin-top:6px"><span class="section-t" style="margin:0">${span2y ? `過去1年6ヶ月分（${esc(KEEP_FROM.slice(0,10).replace(/-/g,'/'))}〜）` : 'この1ヶ月'}の記録 ${mts.length}件</span>
+    <div class="row between" style="flex-wrap:wrap;gap:8px;margin-top:6px"><span class="section-t" style="margin:0">${span2y ? `過去1年6ヶ月分（${esc(KEEP_FROM.slice(0,10).replace(/-/g,'/'))}〜）` : 'この1ヶ月'}の記録 ${mts.length}件</span>${bulk('maint', mts)}
       <div class="chips" role="group" aria-label="記録の期間"><button class="chip" aria-pressed="${!span2y}" data-act="mspan" data-s="1m">1ヶ月</button><button class="chip" aria-pressed="${span2y}" data-act="mspan" data-s="2y">1年6ヶ月分</button></div></div>
-    <div class="tblwrap"><table><thead><tr><th>日時</th><th>ドライバー</th><th>車両</th><th>内容</th><th class="num">ODOメーター</th><th>結果・メモ</th></tr></thead>
-    <tbody>${mts.map(r => `<tr><td>${esc(span2y ? r.date.slice(0,10).replace(/-/g,'/') : ymd(r.date))}</td><td>${name(r.driver)}</td><td>${esc(r.vehicle)}</td><td>${esc(maintName(r))}</td><td class="num">${r.meter ? Number(r.meter).toLocaleString() + ' km' : ''}</td><td style="white-space:normal">${r.result === '要対応' ? '<span class="pill p-warn">要対応</span> ' : (r.meter ? '' : '良好 ')}${esc(r.memo || '')}</td></tr>`).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--muted)">この期間の記録はありません</td></tr>'}</tbody></table></div>`;
+    <div class="tblwrap"><table><thead><tr><th>日時</th><th>ドライバー</th><th>車両</th><th>内容</th><th class="num">ODOメーター</th><th>結果・メモ</th><th>確認印</th></tr></thead>
+    <tbody>${mts.map(r => `<tr><td>${esc(span2y ? r.date.slice(0,10).replace(/-/g,'/') : ymd(r.date))}</td><td>${name(r.driver)}</td><td>${esc(r.vehicle)}</td><td>${esc(maintName(r))}</td><td class="num">${r.meter ? Number(r.meter).toLocaleString() + ' km' : ''}</td><td style="white-space:normal">${r.result === '要対応' ? '<span class="pill p-warn">要対応</span> ' : (r.meter ? '' : '良好 ')}${esc(r.memo || '')}</td><td>${stampCell('maint', r)}</td></tr>`).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted)">この期間の記録はありません</td></tr>'}</tbody></table></div>`;
   } else {
     body = `<div class="tblwrap"><table><thead><tr><th>日時</th><th>ドライバー</th><th>種類</th><th>場所</th><th>内容</th></tr></thead>
     <tbody>${rps.map(r => `<tr><td>${esc(ymd(r.date))}</td><td>${name(r.driver)}</td><td>${r.type === '事故' ? '<span class="pill p-bad">事故</span>' : esc(r.type)}</td><td>${esc(r.place)}</td><td style="white-space:normal">${esc(r.body)}</td></tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:var(--muted)">この期間の報告はありません</td></tr>'}</tbody></table></div>`;
@@ -1020,10 +1081,10 @@ function aRecords(){
   return `<div class="row between" style="flex-wrap:wrap;gap:10px"><h2>点呼・給油・報告・点検</h2><span class="k">${esc(from.slice(5).replace('-','/'))}〜${esc(TODAY.slice(5).replace('-','/'))}（1ヶ月分）</span></div>
   <div class="row between" style="flex-wrap:wrap;gap:10px">
     <div class="chips" role="group" aria-label="記録の種類">
-      <button class="chip" aria-pressed="${tab==='rollcall'}" data-act="rectab" data-t="rollcall">点呼</button>
-      <button class="chip" aria-pressed="${tab==='fuel'}" data-act="rectab" data-t="fuel">給油</button>
-      <button class="chip" aria-pressed="${tab==='report'}" data-act="rectab" data-t="report">事故・ヒヤリ報告${S.reports.length ? ` ${S.reports.length}` : ''}</button>
-      <button class="chip" aria-pressed="${tab==='maint'}" data-act="rectab" data-t="maint">点検・整備${dueAll ? ` <span class="pill p-bad" style="padding:1px 7px">${dueAll}</span>` : ''}</button>
+      <button class="chip" aria-pressed="${tab==='rollcall'}" data-act="rectab" data-t="rollcall">点呼${newPill('rollcall')}</button>
+      <button class="chip" aria-pressed="${tab==='fuel'}" data-act="rectab" data-t="fuel">給油${newPill('fuel')}</button>
+      <button class="chip" aria-pressed="${tab==='report'}" data-act="rectab" data-t="report">事故・ヒヤリ報告${newPill('report')}</button>
+      <button class="chip" aria-pressed="${tab==='maint'}" data-act="rectab" data-t="maint">点検・整備${dueAll ? ` <span class="pill p-bad" style="padding:1px 7px">期限 ${dueAll}</span>` : ''}${newPill('maint')}</button>
     </div>
     <label class="k">ドライバー <select id="rec-driver" class="inp" style="width:auto;padding:6px 10px;font-size:14px"><option value="all">全員</option>${S.drivers.map(d => `<option value="${d.id}" ${who===d.id?'selected':''}>${esc(d.name)}</option>`).join('')}</select></label>
   </div>
@@ -1053,7 +1114,7 @@ function renderAdmin(){
       ${showP('add') ? `<button data-act="apage" data-page="add" ${S.a.page==='add'?'aria-current="page"':''}>配送を手で追加</button>` : ''}
       ${showP('chat') ? `<button data-act="apage" data-page="chat" ${S.a.page==='chat'?'aria-current="page"':''}>連絡チャット</button>` : ''}
       <button data-act="apage" data-page="import" ${S.a.page==='import'?'aria-current="page"':''}>CSV取り込み</button>
-      ${showP('records') ? `<button data-act="apage" data-page="records" ${S.a.page==='records'?'aria-current="page"':''}>点呼・給油・報告・点検 ${(n => n ? `<span class="pill p-bad">${n}</span>` : '')(S.vehicles.reduce((a, v) => a + maintDue(v.no).length, 0))}</button>` : ''}
+      ${showP('records') ? `<button data-act="apage" data-page="records" ${S.a.page==='records'?'aria-current="page"':''}>点呼・給油・報告・点検 ${(n => n ? `<span class="pill p-bad">${n}</span>` : '')(S.vehicles.reduce((a, v) => a + maintDue(v.no).length, 0))}${(n => n ? ` <span class="pill p-new">新着 ${n}</span>` : '')(newAll())}</button>` : ''}
       ${showP('master') ? `<button data-act="apage" data-page="master" ${S.a.page==='master'?'aria-current="page"':''}>従業員・車両</button>` : ''}
     </nav>
     <section class="main">${page}</section></div>`;
@@ -1301,6 +1362,10 @@ app.addEventListener('click', e => {
   else if (a === 'copy'){ const t = b.dataset.text; navigator.clipboard?.writeText(t).then(()=>toast('電話番号をコピーしました'), ()=>toast(t)); return; }
   else if (a === 'apage'){ S.a.page = b.dataset.page; S.a.confirmDel = null; }
   else if (a === 'rectab'){ S.a.recTab = b.dataset.t; }
+  else if (a === 'stamp'){ doStamp(b.dataset.coll, [b.dataset.id], true); }
+  else if (a === 'unstamp'){ doStamp(b.dataset.coll, [b.dataset.id], false); }
+  else if (a === 'stampall'){ doStamp(b.dataset.coll, b.dataset.ids.split(','), true); }
+  else if (a === 'stamplist'){ S.d.screen = {type:'stamp'}; }
   else if (a === 'mspan'){ S.a.maintSpan = b.dataset.s; }
   else if (a === 'addline'){ S.a.add.lines.push({product:'', len:'', qty:'', kg:''}); }
   else if (a === 'delline'){ S.a.add.lines.splice(Number(b.dataset.i), 1); }

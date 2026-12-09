@@ -15,6 +15,16 @@ service cloud.firestore {
     function isAdmin()   { return isMember() && role() == 'admin'; }
     function isShipper() { return isMember() && role() == 'shipper'; }
     function isDriver()  { return isMember() && role() == 'driver'; }
+    // 役職（運行管理者・運行管理補助者・整備管理者・整備管理補助者）。役割とは別
+    function hasPost(ps) { return isMember() && get(/databases/$(database)/documents/members/$(email())).data.get('posts', []).hasAny(ps); }
+    // 確認印：印（stamp）だけを変える。押すのは自分の名前で・まだ印がない・自分以外の記録だけ。取り消せるのは自分の印だけ
+    function stampOnly(ps) {
+      return hasPost(ps)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stamp'])
+        && (('stamp' in request.resource.data)
+              ? (request.resource.data.stamp.by == email() && !('stamp' in resource.data) && resource.data.driver != email())
+              : resource.data.stamp.by == email());
+    }
 
     match /members/{id} {
       allow read: if isMember();
@@ -38,16 +48,16 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // 点呼・給油・報告・点検整備：ドライバーは自分の分を足すだけ（あとから直したり消したりは管理者だけ）
+    // 点呼・給油・報告・点検整備：ドライバーは自分の分を足すだけ（あとから直したり消したりは管理者だけ。確認印は役職のある人）
     function addOwn() { return isAdmin() || (isDriver() && request.resource.data.driver == email()); }
-    match /rollcalls/{id} { allow read: if isAdmin() || isDriver(); allow create: if addOwn(); allow update, delete: if isAdmin(); }
+    match /rollcalls/{id} { allow read: if isAdmin() || isDriver(); allow create: if addOwn(); allow update: if isAdmin() || stampOnly(['運行管理者', '運行管理補助者']); allow delete: if isAdmin(); }
     match /fuels/{id}     { allow read: if isAdmin() || isDriver(); allow create: if addOwn(); allow update, delete: if isAdmin(); }
     match /reports/{id}   { allow read: if isAdmin() || isDriver(); allow create: if addOwn(); allow update, delete: if isAdmin(); }
-    match /maint/{id}     { allow read: if isAdmin() || isDriver(); allow create: if addOwn(); allow update, delete: if isAdmin(); }
+    match /maint/{id}     { allow read: if isAdmin() || isDriver(); allow create: if addOwn(); allow update: if isAdmin() || stampOnly(['整備管理者', '整備管理補助者']); allow delete: if isAdmin(); }
 
-    // アルコール検知器の写真：見られるのは管理者と撮った本人だけ。1枚1MB未満
+    // アルコール検知器の写真：見られるのは管理者・運行管理者（補助者）と撮った本人だけ。1枚1MB未満
     match /photos/{id} {
-      allow read: if isAdmin() || (isDriver() && resource.data.driver == email());
+      allow read: if isAdmin() || (isDriver() && resource.data.driver == email()) || hasPost(['運行管理者', '運行管理補助者']);
       allow create: if addOwn() && request.resource.data.data is string && request.resource.data.data.size() < 1000000;
       allow update, delete: if isAdmin();
     }
