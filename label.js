@@ -247,31 +247,24 @@ function askQty(r) {
 function judgeAfter(r, q) { const hit = current().find(x => x.order === r.order && x.line === r.line); const got = tally()[`${r.order}-${r.line}`] || 0; return { ok: true, hit, got, over: got > hit.qty }; }
 
 /* ---------- 添付用シート ---------- */
-// バーコード末尾2桁の意味（行番号そのまま／行番号−1）。印字の行番号で3回以上そろって確かめられたら、それを使う
-function learnedOffset() {
-  const a = ctx.stats();
-  if ((a.same || 0) >= 3 && !a.plus1 && !a.other) return 0;
-  if ((a.plus1 || 0) >= 3 && !a.same && !a.other) return 1;
-  return null;
-}
+// バーコード末尾2桁は「行番号−1」（0から数える）。末尾2桁＋1 が行番号（見本3枚で確かめ済み）
+const lineOfCode = r => r.suffix + 1;
 function learn(r, line) {
   const a = ctx.stats(), d = line - r.suffix;
   if ((a.log || []).some(x => x.code === r.code)) return;  // 同じシートは1回だけ数える
   if (d === 0) a.same = (a.same || 0) + 1; else if (d === 1) a.plus1 = (a.plus1 || 0) + 1; else a.other = (a.other || 0) + 1;
   (a.log ||= []).push({ code: r.code, line }); if (a.log.length > 20) a.log.shift();
 }
-// どの行のシートか決める：①印字の行番号 ②確かめ済みの末尾2桁の意味 ③末尾2桁「そのまま」「+1」のうちデータにある行
+// どの行のシートか決める：バーコード（末尾2桁＋1）で決める。印字の行番号が読めて食い違ったときだけ選んでもらう
 function resolveSheet(r) {
   const rowsOf = rowsAll().filter(x => x.order === r.order);
   if (!rowsOf.length) return { msg: `データにない受注番号です（${r.order}）` };
   const has = l => rowsOf.some(x => x.line === l);
-  if (r.printedLine && has(r.printedLine)) return { line: r.printedLine, how: 'printed' };
-  const off = learnedOffset();
-  if (off != null && has(r.suffix + off)) return { line: r.suffix + off, how: 'learned' };
-  const c = [...new Set([r.suffix, r.suffix + 1])].filter(l => l > 0 && has(l));
-  if (c.length === 1) return { line: c[0], how: 'guess' };
-  if (c.length > 1) return { choices: c };
-  return { msg: `この受注番号の、どの行か分かりません（バーコード ${r.code}）` };
+  const line = lineOfCode(r), p = r.printedLine && has(r.printedLine) ? r.printedLine : null;
+  if (p && p !== line && has(line)) return { choices: [line, p], differ: true };
+  if (has(line)) return { line, how: p === line ? 'printed' : 'code' };
+  if (p) return { line: p, how: 'printed' };
+  return { msg: `この受注番号に、行${line}がありません（バーコード ${r.code}）` };
 }
 let sheetPend = null;
 function handleSheet(r) {
@@ -283,15 +276,16 @@ function handleSheet(r) {
     if (lastBad !== key) { lastBad = key; showSheetBad(r, `このバーコードは添付用の形ではありません（${r.code}）`); }
     return;
   }
-  // 印字の行番号が読めるまで少し待つ（3回まで）
+  // 行番号はバーコードで決まるので待たない。印字の行番号がバーコードと違って読めたときだけ、
+  // 読み間違いでないか確かめる（2回続けて同じに読めたら信じる。3回までに確かめられなければバーコードを使う）
   if (!sheetPend || sheetPend.code !== r.code) sheetPend = { code: r.code, n: 0, last: null };
   sheetPend.n++;
-  // 末尾2桁と合わない行番号は、2回続けて同じに読めたときだけ信じる
-  if (r.printedLine && r.printedLine !== r.suffix && r.printedLine !== r.suffix + 1 && sheetPend.last !== r.printedLine) { sheetPend.last = r.printedLine; r.printedLine = null; }
-  else if (r.printedLine) sheetPend.last = r.printedLine;
-  if (!r.printedLine && sheetPend.n < 3) { setHint(`添付用 ${r.order} … 行番号を読んでいます`); return; }
+  if (r.printedLine && r.printedLine !== lineOfCode(r) && sheetPend.last !== r.printedLine) {
+    sheetPend.last = r.printedLine; r.printedLine = null;
+    if (sheetPend.n < 3) { setHint(`添付用 ${r.order} … 行番号を確かめています`); return; }
+  }
   const v = resolveSheet(r);
-  if (v.choices) { lastKey = key; askLine(r, v.choices); return; }
+  if (v.choices) { lastKey = key; askLine(r, v.choices, v.differ); return; }
   if (v.msg) { if (lastBad !== key) { lastBad = key; showSheetBad(r, v.msg); } return; }
   commitSheet(r, v.line, v.how);
 }
@@ -310,7 +304,7 @@ function commitSheet(r, line, how) {
   el.innerHTML = `<div class="row between"><span class="pill p-ok">${already ? '読み取り済み' : 'そろった'}</span><span class="k">添付用・${esc(r.order)}</span></div>
     <div class="t">行${line}　${esc(j.hit.product)}</div>
     <div>数量 <b style="font-size:20px">${j.hit.qty}</b> <span class="k">← シートの受注数量と同じか見てください</span></div>
-    <div class="k">バーコード ${esc(r.code)}${how === 'guess' ? '・行番号はバーコードからの推定です' : ''}</div>`;
+    <div class="k">バーコード ${esc(r.code)}</div>`;
   el.hidden = false; beep(true); flash('ok'); updateCount();
 }
 function showSheetBad(r, msg, line) {
@@ -319,9 +313,9 @@ function showSheetBad(r, msg, line) {
   el.hidden = false; beep(false); flash('bad');
 }
 // 行番号が決められないとき：シートを見て選んでもらう
-function askLine(r, lines) {
+function askLine(r, lines, differ) {
   const el = $('result'); el.className = 'result warn'; el.dataset.sticky = '1';
-  el.innerHTML = `<div class="t">添付用 ${esc(r.order)}</div><div class="k">行番号が読めません。シートの「部番」を見て選んでください</div>
+  el.innerHTML = `<div class="t">添付用 ${esc(r.order)}</div><div class="k">${differ ? `バーコードでは行${lines[0]}、印字は行${lines[1]}と読めました。` : '行番号が読めません。'}シートの「部番」を見て選んでください</div>
     ${lines.map(l => { const x = rowsAll().find(y => y.order === r.order && y.line === l); return `<button class="btn" data-pick="${l}" style="justify-content:flex-start;text-align:left">行${l}　${esc(x ? x.product : '')}　数量 ${x ? x.qty : '?'}</button>`; }).join('')}
     <button class="btn" id="pick-skip">やめる</button>`;
   el.hidden = false; beep(false);
