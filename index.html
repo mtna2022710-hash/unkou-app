@@ -114,13 +114,19 @@ button.alert{border:2px solid var(--bad);width:100%;text-align:left}
 .it{display:grid;grid-template-columns:22px 1fr auto;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line);align-items:start}
 .it:last-child{border-bottom:0}
 .bopen{all:unset;cursor:pointer;font-weight:700;display:inline-flex;align-items:baseline;gap:6px;border-radius:6px}
-.bopen:hover{color:var(--accent)}
+tr.brow{cursor:pointer}
+tr.brow:hover td{background:var(--sunk)}
+tr.brow:hover .bopen{color:var(--accent)}
 .bopen:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .bopen .caret{display:inline-block;font-size:.8em;color:var(--muted);transition:transform .15s}
 .bopen[aria-expanded="true"] .caret{transform:rotate(90deg)}
 tr.bopened td{border-bottom:0}
 tr.bdetail td{background:var(--sunk);white-space:normal}
-.bitems{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:10px;align-items:start}
+/* 受注ごとの箱を横に並べて、はみ出したら横にスクロール（表の幅は広げない） */
+.bitems{display:flex;gap:10px;align-items:flex-start;overflow-x:auto;width:0;min-width:100%;padding-bottom:6px;overscroll-behavior-x:contain}
+.bitems .items{flex:0 0 auto;width:max-content;min-width:300px}
+.bitems .it{grid-template-columns:22px max-content auto;gap:8px 16px}
+.bitems .it .spec{white-space:nowrap}
 .it .ln{font-size:12px;color:var(--muted);padding-top:2px}
 .it .pn{font-weight:700}
 .it .spec{font-size:12px;color:var(--muted)}
@@ -955,7 +961,7 @@ function aBoard(){
   <div class="row between" style="flex-wrap:wrap"><span class="k">${S.a.driver==='all'?'全員':S.a.driver==='none'?'未割り当て':esc(drv(S.a.driver).name)}の届け先 ${shown.length}軒</span>${S.a.driver!=='all'?`<button class="chip" data-act="afilter" data-id="all">全員を表示</button>`:''}</div>
   <div class="tblwrap"><table class="board">
     <thead><tr><th>状態</th><th>送り先</th><th>住所</th><th>区分</th><th class="num">品目</th><th class="num">重量</th><th>ドライバー</th></tr></thead>
-    <tbody>${shown.map(s=>{ const op = S.a.open?.has(s.key); return `<tr class="${op?'bopened':''}">
+    <tbody>${shown.map(s=>{ const op = S.a.open?.has(s.key); return `<tr class="brow ${op?'bopened':''}" data-act="bopen" data-key="${esc(s.key)}">
       <td>${s.done?`<span class="pill p-ok">完了 ${esc(s.doneAt)}</span>`:'<span class="pill p-muted">配送中</span>'}</td>
       <td><button class="bopen" data-act="bopen" data-key="${esc(s.key)}" aria-expanded="${op?'true':'false'}"><span class="caret" aria-hidden="true">▸</span>${esc(s.dest)}</button> ${s.items.some(i=>i.manual)?'<span class="pill p-acc">手入力</span>':''}<span class="sub">${s.area?`${esc(s.area)}・`:''}${s.site?`${esc(s.site)}・`:''}伝票 ${s.orders.length}件</span>
         ${s.items.some(i=>i.manual) && (!isShipper() || s.items.filter(i=>i.manual).every(i=>i.manualBy===Cloud.email)) ? (S.a.confirmDel===s.key ? `<span class="row" style="gap:6px;margin-top:6px"><button class="mini danger" data-act="delmanual" data-key="${esc(s.key)}">手入力分を削除する</button><button class="mini" data-act="canceldel">やめる</button></span>` : `<button class="mini" style="margin-top:6px" data-act="askdel" data-key="${esc(s.key)}">手入力分を削除</button>`) : ''}</td>
@@ -1393,7 +1399,8 @@ app.addEventListener('click', e => {
   else if (a === 'canceldel'){ S.a.confirmDel = null; }
   else if (a === 'delmanual'){ const before = S.items.length; const del = S.items.filter(it => it.manual && stopKey(it) === b.dataset.key); if (CL()) Cloud.deleteItems(del.map(it => it.id)); S.items = S.items.filter(it => !del.includes(it)); S.a.confirmDel = null; toast(`手入力の品目 ${before - S.items.length}件を削除しました`); }
   else if (a === 'adate'){ S.a.date = b.dataset.date; }
-  else if (a === 'bopen'){ const o = S.a.open || (S.a.open = new Set()), k = b.dataset.key; o.has(k) ? o.delete(k) : o.add(k); }
+  else if (a === 'bopen'){ if (b.tagName === 'TR' && e.target.closest('select,input,textarea,a,label')) return;   // ドライバーの選択などは開け閉めしない
+    const o = S.a.open || (S.a.open = new Set()), k = b.dataset.key; o.has(k) ? o.delete(k) : o.add(k); }
   else if (a === 'afilter'){ S.a.driver = S.a.driver === b.dataset.id ? 'all' : b.dataset.id; }
   else if (a === 'resetcsv'){ if (!S.a.confirmReset){ S.a.confirmReset = true; } else { try { localStorage.removeItem(REAL_KEY); } catch(e){} location.reload(); return; } }
   else if (a === 'applycsv'){ applyCSV(); if (window.__dates?.length){ S.a.date = window.__dates.includes(TODAY) ? TODAY : window.__dates.at(-1); } }
