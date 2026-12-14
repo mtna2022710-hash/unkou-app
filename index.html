@@ -113,6 +113,14 @@ button.alert{border:2px solid var(--bad);width:100%;text-align:left}
 .items .oh{display:flex;justify-content:space-between;gap:8px;padding:9px 12px;background:var(--sunk);border-bottom:1px solid var(--line);font-size:13px;color:var(--muted)}
 .it{display:grid;grid-template-columns:22px 1fr auto;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line);align-items:start}
 .it:last-child{border-bottom:0}
+.bopen{all:unset;cursor:pointer;font-weight:700;display:inline-flex;align-items:baseline;gap:6px;border-radius:6px}
+.bopen:hover{color:var(--accent)}
+.bopen:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.bopen .caret{display:inline-block;font-size:.8em;color:var(--muted);transition:transform .15s}
+.bopen[aria-expanded="true"] .caret{transform:rotate(90deg)}
+tr.bopened td{border-bottom:0}
+tr.bdetail td{background:var(--sunk);white-space:normal}
+.bitems{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:10px;align-items:start}
 .it .ln{font-size:12px;color:var(--muted);padding-top:2px}
 .it .pn{font-weight:700}
 .it .spec{font-size:12px;color:var(--muted)}
@@ -679,6 +687,12 @@ function dStops(){
       <span class="wt">${kg(s.kg)}<small>kg・${s.items.length}品目</small></span>
     </button>`).join('') : `<div class="card" style="text-align:center;color:var(--muted)">${S.d.kindTab==='yoizumi' ? '宵積の届け先はありません' : '納品の届け先はまだありません'}</div>`}`;
 }
+// 届け先の商品の一覧（受注ごと）。スマホの届け先画面と配送ボードで同じものを使う
+const stopItems = s => s.orders.map(o => { const its = s.items.filter(i=>i.order===o); const f0 = its[0]; return `
+  <div class="items">
+    <div class="oh"><span>受注 ${esc(o)}${f0.dest!==s.dest?`・${esc(f0.dest.replace(s.dest,'').trim() || f0.dest)}`:''}${f0.site?`・${esc(f0.site)}`:''}${f0.by?`・${esc(f0.by)}`:''}</span><span>${kg(its.reduce((a,b)=>a+Number(b.kg||0),0))} kg</span></div>
+    ${its.map(it => `<div class="it"><span class="ln">${it.line}</span><span><span class="pn">${esc(it.product)}</span><span class="spec" style="display:block">${[it.color, it.thick, it.len?`長さ ${Number(it.len).toLocaleString()}mm`:''].filter(Boolean).map(esc).join('・')}</span></span><span class="q">${Number(it.qty).toLocaleString()}<small>${kg(it.kg)}kg</small></span></div>`).join('')}
+  </div>`; }).join('');
 function dStopDetail(key){
   const s = stopsOf(S.d.date).find(x=>x.key===key) || stopsOf(TODAY).find(x=>x.key===key) || stopsOf(TOMORROW).find(x=>x.key===key);
   if (!s) return '<div class="card">見つかりません</div>';
@@ -694,11 +708,7 @@ function dStopDetail(key){
       ${s.tel ? `<a class="btn" href="tel:${esc(s.tel.replace(/-/g,''))}">${I.phone}電話する</a>` : `<span class="btn" aria-disabled="true" style="opacity:.45">${I.phone}電話なし</span>`}
     </div>
   </div>
-  ${s.orders.map(o => { const its = s.items.filter(i=>i.order===o); const f0 = its[0]; return `
-  <div class="items">
-    <div class="oh"><span>受注 ${esc(o)}${f0.dest!==s.dest?`・${esc(f0.dest.replace(s.dest,'').trim() || f0.dest)}`:''}${f0.site?`・${esc(f0.site)}`:''}${f0.by?`・${esc(f0.by)}`:''}</span><span>${kg(its.reduce((a,b)=>a+Number(b.kg||0),0))} kg</span></div>
-    ${its.map(it => `<div class="it"><span class="ln">${it.line}</span><span><span class="pn">${esc(it.product)}</span><span class="spec" style="display:block">${[it.color, it.thick, it.len?`長さ ${Number(it.len).toLocaleString()}mm`:''].filter(Boolean).map(esc).join('・')}</span></span><span class="q">${Number(it.qty).toLocaleString()}<small>${kg(it.kg)}kg</small></span></div>`).join('')}
-  </div>`; }).join('')}
+  ${stopItems(s)}
   <div class="fixbar">${s.done ? `<button class="btn block" data-act="undo" data-key="${esc(s.key)}">完了を取り消す</button>` : `<button class="btn ok block" data-act="complete" data-key="${esc(s.key)}">${I.check}配達完了を報告</button>`}</div>`;
 }
 function dComplete(key){
@@ -945,14 +955,16 @@ function aBoard(){
   <div class="row between" style="flex-wrap:wrap"><span class="k">${S.a.driver==='all'?'全員':S.a.driver==='none'?'未割り当て':esc(drv(S.a.driver).name)}の届け先 ${shown.length}軒</span>${S.a.driver!=='all'?`<button class="chip" data-act="afilter" data-id="all">全員を表示</button>`:''}</div>
   <div class="tblwrap"><table class="board">
     <thead><tr><th>状態</th><th>送り先</th><th>住所</th><th>区分</th><th class="num">品目</th><th class="num">重量</th><th>ドライバー</th></tr></thead>
-    <tbody>${shown.map(s=>`<tr>
+    <tbody>${shown.map(s=>{ const op = S.a.open?.has(s.key); return `<tr class="${op?'bopened':''}">
       <td>${s.done?`<span class="pill p-ok">完了 ${esc(s.doneAt)}</span>`:'<span class="pill p-muted">配送中</span>'}</td>
-      <td><b>${esc(s.dest)}</b> ${s.items.some(i=>i.manual)?'<span class="pill p-acc">手入力</span>':''}<span class="sub">${s.area?`${esc(s.area)}・`:''}${s.site?`${esc(s.site)}・`:''}伝票 ${s.orders.length}件</span>
+      <td><button class="bopen" data-act="bopen" data-key="${esc(s.key)}" aria-expanded="${op?'true':'false'}"><span class="caret" aria-hidden="true">▸</span>${esc(s.dest)}</button> ${s.items.some(i=>i.manual)?'<span class="pill p-acc">手入力</span>':''}<span class="sub">${s.area?`${esc(s.area)}・`:''}${s.site?`${esc(s.site)}・`:''}伝票 ${s.orders.length}件</span>
         ${s.items.some(i=>i.manual) && (!isShipper() || s.items.filter(i=>i.manual).every(i=>i.manualBy===Cloud.email)) ? (S.a.confirmDel===s.key ? `<span class="row" style="gap:6px;margin-top:6px"><button class="mini danger" data-act="delmanual" data-key="${esc(s.key)}">手入力分を削除する</button><button class="mini" data-act="canceldel">やめる</button></span>` : `<button class="mini" style="margin-top:6px" data-act="askdel" data-key="${esc(s.key)}">手入力分を削除</button>`) : ''}</td>
       <td>${keepNo(esc(s.addr1.replace(/^大阪府/,'')))}${s.addr2?`<span class="sub">${esc(s.addr2)}</span>`:''}</td>
       <td>${esc(s.kind)}</td><td class="num">${s.items.length}</td><td class="num">${kg(s.kg)} kg</td>
       <td>${isShipper() ? (s.driver ? esc(drv(s.driver)?.name ?? '') : '<span class="pill p-bad">未割り当て</span>') : `<select class="${s.driver?'':'unassigned'}" data-assign="${esc(s.key)}" aria-label="ドライバー"><option value="">未割り当て</option>${S.drivers.map(d=>`<option value="${d.id}" ${d.id===s.driver?'selected':''}>${esc(d.name)}</option>`).join('')}</select>`}</td>
-    </tr>`).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted)">該当なし</td></tr>'}</tbody>
+    </tr>${op ? `<tr class="bdetail"><td colspan="7">
+      <div class="row" style="gap:16px;flex-wrap:wrap;margin-bottom:8px"><span class="k">品目 ${s.items.length}・合計 <b style="color:var(--ink)">${kg(s.kg)} kg</b></span>${s.tel?`<span class="k">電話 <b style="color:var(--ink)">${esc(s.tel)}</b></span>`:''}${s.code?`<span class="k">送り先コード ${esc(s.code)}</span>`:''}</div>
+      <div class="bitems">${stopItems(s)}</div></td></tr>` : ''}`; }).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted)">該当なし</td></tr>'}</tbody>
   </table></div>`;
 }
 /* ---------- 親：配送を手で追加 ---------- */
@@ -1381,6 +1393,7 @@ app.addEventListener('click', e => {
   else if (a === 'canceldel'){ S.a.confirmDel = null; }
   else if (a === 'delmanual'){ const before = S.items.length; const del = S.items.filter(it => it.manual && stopKey(it) === b.dataset.key); if (CL()) Cloud.deleteItems(del.map(it => it.id)); S.items = S.items.filter(it => !del.includes(it)); S.a.confirmDel = null; toast(`手入力の品目 ${before - S.items.length}件を削除しました`); }
   else if (a === 'adate'){ S.a.date = b.dataset.date; }
+  else if (a === 'bopen'){ const o = S.a.open || (S.a.open = new Set()), k = b.dataset.key; o.has(k) ? o.delete(k) : o.add(k); }
   else if (a === 'afilter'){ S.a.driver = S.a.driver === b.dataset.id ? 'all' : b.dataset.id; }
   else if (a === 'resetcsv'){ if (!S.a.confirmReset){ S.a.confirmReset = true; } else { try { localStorage.removeItem(REAL_KEY); } catch(e){} location.reload(); return; } }
   else if (a === 'applycsv'){ applyCSV(); if (window.__dates?.length){ S.a.date = window.__dates.includes(TODAY) ? TODAY : window.__dates.at(-1); } }
