@@ -3,7 +3,7 @@ rules_version = '2';
 // members/{メール} に登録された人だけが読み書きできる。役割ごとにできることを分ける
 //   admin   ＝ 管理者：なんでもできる
 //   driver  ＝ ドライバー：自分の担当の「完了」、自分の照合・点呼・給油・報告・点検、チャットだけ書ける
-//   shipper ＝ 荷主の事務：CSVの取り込みと配送ボードを見るだけ（担当の割り振りはできない）
+//   shipper ＝ 荷主の事務：配送ボードを見る・配送を手で追加・連絡チャット・CSVの取り込み（担当の割り振りはできない）
 service cloud.firestore {
   match /databases/{database}/documents {
     function email() { return request.auth.token.email.lower(); }
@@ -33,8 +33,11 @@ service cloud.firestore {
 
     match /items/{id} {
       allow read: if isMember();
-      allow create: if isAdmin() || isShipper();
-      allow delete: if isAdmin() || (isShipper() && resource.data.get('manual', false) != true);
+      // 荷主が手で追加する分は、担当なし・自分の名前で
+      allow create: if isAdmin() || (isShipper() && (request.resource.data.get('manual', false) != true
+        || (request.resource.data.driver == '' && request.resource.data.manualBy == email())));
+      // 荷主が消せるのは、CSVの分と、自分が手で追加した分だけ
+      allow delete: if isAdmin() || (isShipper() && (resource.data.get('manual', false) != true || resource.data.get('manualBy', '') == email()));
       allow update: if isAdmin()
         || (isShipper() && (request.resource.data.driver == resource.data.driver || resource.data.driver == ''))
         || (isDriver() && resource.data.driver == email()
@@ -62,10 +65,10 @@ service cloud.firestore {
       allow update, delete: if isAdmin();
     }
 
-    // 連絡チャット：管理者とドライバー。自分の名前でしか送れない。消すのは管理者だけ
+    // 連絡チャット：管理者・ドライバー・荷主の事務。自分の名前でしか送れない。消すのは管理者だけ
     match /chat/{id} {
-      allow read: if isAdmin() || isDriver();
-      allow create: if (isAdmin() && request.resource.data.from == 'admin') || (isDriver() && request.resource.data.from == email());
+      allow read: if isMember();
+      allow create: if (isAdmin() && request.resource.data.from == 'admin') || ((isDriver() || isShipper()) && request.resource.data.from == email());
       allow update, delete: if isAdmin();
     }
 

@@ -1,6 +1,6 @@
 /* Firebase（みんなで共有するデータ置き場）とのやりとり
    ・ログイン（メール＋パスワード）。members/{メール} に登録された人だけ使える
-   ・役割：admin＝管理者 / driver＝ドライバー / shipper＝荷主の事務（CSV取り込みと配送ボードを見るだけ）
+   ・役割：admin＝管理者 / driver＝ドライバー / shipper＝荷主の事務（配送ボードを見る・配送を手で追加・連絡チャット・CSV取り込み）
    ・共有するもの：配送データ（items）、積み込みの照合（loads）、メンバー（members）、
      点呼（rollcalls）・アルコール検知器の写真（photos）・給油（fuels）・報告（reports）・点検整備（maint）・連絡チャット（chat）
    ・どの記録も1年6ヶ月より古いものは消す（管理者がログインした時に1日1回） */
@@ -16,7 +16,7 @@ const ROLE = { admin: '管理者', driver: 'ドライバー', shipper: '荷主�
 // 役職（役割とは別に付ける。いくつでも）。点呼の確認印は運行管理者・補助者、点検整備の確認印は整備管理者・補助者
 const POSTS = ['運行管理者', '運行管理補助者', '整備管理者', '整備管理補助者'];
 
-let A = null, db = null, auth = null, unsubs = [], ready = { members: false, items: false }, pendingRender = false;
+let chatReady = false, A = null, db = null, auth = null, unsubs = [], ready = { members: false, items: false }, pendingRender = false;
 const C = window.Cloud = { on: false, role: null, email: null, name: '', posts: [], members: [], form: null, edit: null, confirmDel: null, busy: false };
 
 const drives = m => m.role === 'driver' || (m.role === 'admin' && m.alsoDriver === true);   // 管理者でも「ドライバーも兼ねる」なら運転する人
@@ -103,7 +103,7 @@ async function login() {
 function enter() {
   const S = A.S;
   S.real = null; S.items = []; S.loads = {}; S.drivers = []; S.staff = []; S.vehicles = [];
-  S.rollcalls = []; S.fuels = []; S.reports = []; S.maint = []; S.chat = []; S.lastRead = {};
+  S.rollcalls = []; S.fuels = []; S.reports = []; S.maint = []; S.chat = []; S.lastRead = {}; chatReady = false;
   if (S.d) { S.d.screen = null; S.d.form = {}; S.d.tab = 'home'; }   // 前の人の画面を引き継がない
   try { S.loadStats = JSON.parse(localStorage.getItem('mu.loadstats') || '{}'); } catch (e) { S.loadStats = {}; }
   S.view = C.role === 'driver' ? 'driver' : 'admin';
@@ -128,7 +128,7 @@ function enter() {
     if (selfDrives && (firstMembers || !C.selfDrives)) S.me = C.email;   // 兼ねるようにした時も、自分の画面を最初に
     if (selfDrives && firstMembers && !matchMedia('(min-width: 1000px)').matches) S.view = 'driver';
     C.selfDrives = selfDrives; firstMembers = false;
-    if (C.role !== 'shipper') readMarks();
+    readMarks();
     ready.members = true; rerender();
   }, e => A.toast('メンバーを読み込めません：' + errText(e))));
 
@@ -150,7 +150,7 @@ function enter() {
     rerender();
   }, e => A.toast('照合の記録を読み込めません：' + errText(e))));
 
-  // 点呼・給油・報告・点検・チャット（荷主の事務は見ない）
+  // 点呼・給油・報告・点検（荷主の事務は見ない）
   if (C.role !== 'shipper') {
     const byDate = (a, b) => String(b.date).localeCompare(String(a.date));
     const rec = (coll, q, after) => unsubs.push(q.onSnapshot(qs => {
@@ -161,11 +161,12 @@ function enter() {
     rec('fuels', db.collection('fuels').where('date', '>=', daysAgo(REC_DAYS)));
     rec('reports', db.collection('reports').where('date', '>=', daysAgo(REC_DAYS)));
     rec('maint', db.collection('maint'), () => A.pruneMaint());
-    unsubs.push(db.collection('chat').orderBy('at', 'desc').limit(CHAT_MAX).onSnapshot(qs => {
-      S.chat = qs.docs.map(d => ({ ...d.data(), id: d.id })).sort((a, b) => a.at - b.at);
-      readMarks(); rerender();
-    }, e => A.toast('チャットを読み込めません：' + errText(e))));
   }
+  // 連絡チャット（荷主の事務も入る）
+  unsubs.push(db.collection('chat').orderBy('at', 'desc').limit(CHAT_MAX).onSnapshot(qs => {
+    S.chat = qs.docs.map(d => ({ ...d.data(), id: d.id })).sort((a, b) => a.at - b.at);
+    chatReady = true; readMarks(); rerender();
+  }, e => A.toast('チャットを読み込めません：' + errText(e))));
 
   if (C.role === 'admin') prune();
 }
@@ -195,7 +196,7 @@ function commit(ops) {   // ops: [kind, id, data] を500件ずつまとめて送
 const pick = (o, keys) => Object.fromEntries(keys.map(k => [k, o[k] ?? '']));
 const ITEM_KEYS = ['date', 'order', 'line', 'dest', 'code', 'site', 'by', 'addr1', 'addr2', 'tel', 'kind', 'area', 'thick', 'color', 'product', 'len', 'qty', 'kg', 'driver', 'driverName', 'status', 'doneAt', 'manual'];
 C.updateItems = (items, keys) => C.on && commit(items.map(it => ['update', it.id, pick(it, keys)])).catch(() => {});
-C.setItems = items => C.on && commit(items.map(it => ['set', it.id, pick(it, ITEM_KEYS)])).catch(() => {});
+C.setItems = items => C.on && commit(items.map(it => ['set', it.id, pick(it, [...ITEM_KEYS, 'manualBy'])])).catch(() => {});   // manualBy＝手で追加した人
 C.deleteItems = ids => C.on && commit(ids.map(id => ['delete', id])).catch(() => {});
 C.newId = () => 'M-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
@@ -243,7 +244,7 @@ function showPhoto(id) {
 C.sendChat = msg => {
   if (!C.on) return;
   const d = new Date(), at = Date.now();
-  msg.at = at; msg.name = C.role === 'admin' ? '管理（' + C.name + '）' : C.name;
+  msg.at = at; msg.name = C.role === 'admin' ? '管理（' + C.name + '）' : C.role === 'shipper' ? '荷主（' + C.name + '）' : C.name;
   db.collection('chat').add({ from: msg.from, name: msg.name, t: msg.t, text: msg.text, at, date: `${ymd(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}` }).catch(e => A.toast('送れませんでした：' + errText(e)));
   markAt(msg.from, at); if (C.role === 'admin' && A.S.me) markAt(A.S.me, at);
 };
@@ -251,10 +252,10 @@ const readKey = id => `mu.read.${C.email}.${id}`;
 function markAt(id, at) { try { localStorage.setItem(readKey(id), String(at)); } catch (e) {} }
 C.markRead = id => { const last = A.S.chat[A.S.chat.length - 1]; if (last && last.at) markAt(id, last.at); };
 function readMarks() {   // 覚えている既読の時刻から、何件目まで読んだかを出す
-  const S = A.S, ids = ['admin', ...S.drivers.map(d => d.id)];
+  const S = A.S, ids = [...new Set(['admin', ...S.drivers.map(d => d.id), C.email])];
   ids.forEach(id => {
     let at = Number(localStorage.getItem(readKey(id)));
-    if (!at) { at = S.chat.length ? S.chat[S.chat.length - 1].at : 1; markAt(id, at); }   // 初めての端末は、今までの分を既読にする
+    if (!at) { if (!chatReady) return; at = S.chat.length ? S.chat[S.chat.length - 1].at : 1; markAt(id, at); }   // 初めての端末は、今までの分を既読にする（チャットが届いてから）
     S.lastRead[id] = S.chat.filter(m => (m.at || 0) <= at).length;
   });
 }
@@ -377,7 +378,7 @@ C.membersHTML = function () {
   const f = C.form || (C.form = blank()), rows = C.members;
   const roleSel = (attr, v) => `<select class="inp" ${attr}>${Object.entries(ROLE).map(([k, n]) => `<option value="${k}" ${v === k ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
   return `<h2>従業員・車両</h2>
-  <div class="k">ここに登録した人だけがアプリにログインできます。役割で見られる画面が変わります（荷主（事務）はCSV取り込みと配送ボードだけ）。</div>
+  <div class="k">ここに登録した人だけがアプリにログインできます。役割で見られる画面が変わります（荷主（事務）は配送ボードを見る・配送を手で追加・連絡チャット・CSV取り込みだけ）。</div>
   <div class="tblwrap"><table><thead><tr><th>氏名</th><th>メールアドレス</th><th>役割</th><th>役職</th><th>担当車両</th><th>免許証の有効期限</th><th></th></tr></thead><tbody>
   ${rows.map(m => C.edit && C.edit.email === m.email ? `<tr>
       <td><input class="inp" data-ce="name" value="${esc(C.edit.name)}"></td><td>${esc(m.email)}</td>

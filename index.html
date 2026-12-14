@@ -325,12 +325,12 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
 <script src="ocr.js?v=1"></script>
-<script src="label.js?v=1"></script>
+<script src="label.js?v=2"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script src="firebase-config.js?v=1"></script>
-<script src="cloud.js?v=5"></script>
+<script src="cloud.js?v=6"></script>
 <script>
 (() => {
 // 試作のダミーデータは 11/25 の想定。本物のCSVを取り込んだら、本当の今日の日付で動く（useRealDates）
@@ -926,7 +926,7 @@ function aBoard(){
   const shown = S.a.driver==='all' ? all : S.a.driver==='none' ? all.filter(s=>!s.driver) : all.filter(s=>s.driver===S.a.driver);
   const unassigned = all.filter(s=>!s.driver).length;
   return `
-  <div class="row between" style="flex-wrap:wrap;gap:10px"><div class="row" style="gap:12px;flex-wrap:wrap"><h2>配送ボード</h2>${isShipper() ? '' : '<button class="btn primary" style="min-height:38px;padding:6px 14px" data-act="apage" data-page="add">＋ 配送を手で追加</button>'}</div>
+  <div class="row between" style="flex-wrap:wrap;gap:10px"><div class="row" style="gap:12px;flex-wrap:wrap"><h2>配送ボード</h2><button class="btn primary" style="min-height:38px;padding:6px 14px" data-act="apage" data-page="add">＋ 配送を手で追加</button></div>
     <div class="chips"><button class="chip" aria-pressed="${date===TODAY}" data-act="adate" data-date="${TODAY}">今日 ${fmtDate(TODAY)}</button><button class="chip" aria-pressed="${date===TOMORROW}" data-act="adate" data-date="${TOMORROW}">明日 ${fmtDate(TOMORROW)}</button></div></div>
   <div class="dcards">
     ${S.drivers.map(d => { const p = progress(date, d.id), lic = licenseState(d); return `
@@ -948,7 +948,7 @@ function aBoard(){
     <tbody>${shown.map(s=>`<tr>
       <td>${s.done?`<span class="pill p-ok">完了 ${esc(s.doneAt)}</span>`:'<span class="pill p-muted">配送中</span>'}</td>
       <td><b>${esc(s.dest)}</b> ${s.items.some(i=>i.manual)?'<span class="pill p-acc">手入力</span>':''}<span class="sub">${s.area?`${esc(s.area)}・`:''}${s.site?`${esc(s.site)}・`:''}伝票 ${s.orders.length}件</span>
-        ${s.items.some(i=>i.manual) && !isShipper() ? (S.a.confirmDel===s.key ? `<span class="row" style="gap:6px;margin-top:6px"><button class="mini danger" data-act="delmanual" data-key="${esc(s.key)}">手入力分を削除する</button><button class="mini" data-act="canceldel">やめる</button></span>` : `<button class="mini" style="margin-top:6px" data-act="askdel" data-key="${esc(s.key)}">手入力分を削除</button>`) : ''}</td>
+        ${s.items.some(i=>i.manual) && (!isShipper() || s.items.filter(i=>i.manual).every(i=>i.manualBy===Cloud.email)) ? (S.a.confirmDel===s.key ? `<span class="row" style="gap:6px;margin-top:6px"><button class="mini danger" data-act="delmanual" data-key="${esc(s.key)}">手入力分を削除する</button><button class="mini" data-act="canceldel">やめる</button></span>` : `<button class="mini" style="margin-top:6px" data-act="askdel" data-key="${esc(s.key)}">手入力分を削除</button>`) : ''}</td>
       <td>${keepNo(esc(s.addr1.replace(/^大阪府/,'')))}${s.addr2?`<span class="sub">${esc(s.addr2)}</span>`:''}</td>
       <td>${esc(s.kind)}</td><td class="num">${s.items.length}</td><td class="num">${kg(s.kg)} kg</td>
       <td>${isShipper() ? (s.driver ? esc(drv(s.driver)?.name ?? '') : '<span class="pill p-bad">未割り当て</span>') : `<select class="${s.driver?'':'unassigned'}" data-assign="${esc(s.key)}" aria-label="ドライバー"><option value="">未割り当て</option>${S.drivers.map(d=>`<option value="${d.id}" ${d.id===s.driver?'selected':''}>${esc(d.name)}</option>`).join('')}</select>`}</td>
@@ -965,7 +965,7 @@ function aAdd(){
   <div class="card stack" style="gap:14px">
     <div class="fgrid">
       <label class="f">配達日 <span class="req">必須</span><select class="inp" data-af="date"><option value="${TODAY}" ${f.date===TODAY?'selected':''}>今日 ${fmtDate(TODAY)}</option><option value="${TOMORROW}" ${f.date===TOMORROW?'selected':''}>明日 ${fmtDate(TOMORROW)}</option></select></label>
-      <label class="f">担当ドライバー<select class="inp" data-af="driver"><option value="">あとで決める（未割り当て）</option>${S.drivers.map(d=>`<option value="${d.id}" ${f.driver===d.id?'selected':''}>${esc(d.name)}</option>`).join('')}</select></label>
+      ${isShipper() ? '<div class="f">担当ドライバー<div class="k" style="padding:10px 0">運送会社が決めます</div></div>' : `<label class="f">担当ドライバー<select class="inp" data-af="driver"><option value="">あとで決める（未割り当て）</option>${S.drivers.map(d=>`<option value="${d.id}" ${f.driver===d.id?'selected':''}>${esc(d.name)}</option>`).join('')}</select></label>`}
       <label class="f">区分<select class="inp" data-af="kind">${['納品','納品直送','宵積','引取'].map(k=>`<option ${f.kind===k?'selected':''}>${k}</option>`).join('')}</select></label>
     </div>
     <div class="fgrid">
@@ -996,7 +996,7 @@ function saveAdd(){
   const n = (S.manualSeq = (S.manualSeq || 0) + 1), uid = CL() ? Cloud.newId() : `M-${n}`, order = CL() ? `手入力-${uid.slice(-4).toUpperCase()}` : `手入力-${String(n).padStart(3,'0')}`;
   const num = v => Number(String(v).replace(/[^\d.]/g,'')) || 0;
   const added = [];
-  lines.forEach((l, i) => added.push({id:`${uid}-${i+1}`, date:f.date, order, line:i+1, dest:f.dest.trim(), code:'', site:f.site.trim(), by:f.by.trim(), addr1:f.addr1.trim(), addr2:f.addr2.trim(), tel:f.tel.trim(), kind:f.kind, area:'', thick:'', color:'', product:l.product.trim(), len:num(l.len), qty:num(l.qty), kg:num(l.kg), driver:f.driver, status:'配送中', doneAt:'', manual:true}));
+  lines.forEach((l, i) => added.push({id:`${uid}-${i+1}`, date:f.date, order, line:i+1, dest:f.dest.trim(), code:'', site:f.site.trim(), by:f.by.trim(), addr1:f.addr1.trim(), addr2:f.addr2.trim(), tel:f.tel.trim(), kind:f.kind, area:'', thick:'', color:'', product:l.product.trim(), len:num(l.len), qty:num(l.qty), kg:num(l.kg), driver:isShipper() ? '' : f.driver, status:'配送中', doneAt:'', manual:true, ...(CL() ? {manualBy:Cloud.email} : {})}));
   S.items.push(...added); if (CL()) Cloud.setItems(added);
   toast(`${f.dest.trim()} を${f.date===TODAY?'今日':'明日'}の配達リストに追加しました`);
   S.a.date = f.date; S.a.driver = 'all'; S.a.add = null; S.a.page = 'board';
@@ -1103,11 +1103,17 @@ function aVehicles(){
   </tbody></table></div>`;
 }
 const isShipper = () => CL() && Cloud.role === 'shipper';
+// 荷主（事務）が使える画面：配送ボード（見るだけ）・配送を手で追加・連絡チャット・CSV取り込み
+const SHIPPER_PAGES = ['board', 'add', 'chat', 'import'];
+// チャットで「自分」にあたる名前（既読の管理に使う）：管理画面は「管理」、荷主は自分のメール、ドライバー画面はそのドライバー
+const chatMe = () => isShipper() ? Cloud.email : S.view === 'admin' ? 'admin' : S.me;
+// 送るときの名前：管理者はドライバー画面からでも「管理」として送る
+const chatFrom = () => isShipper() ? Cloud.email : (S.view === 'admin' || (CL() && Cloud.role === 'admin')) ? 'admin' : S.me;
 function renderAdmin(){
-  if (isShipper() && !['board','import'].includes(S.a.page)) S.a.page = 'board';
-  const showP = p => !CL() || (isShipper() ? ['board','import'].includes(p) : true);
+  if (isShipper() && !SHIPPER_PAGES.includes(S.a.page)) S.a.page = 'board';
+  const showP = p => !CL() || (isShipper() ? SHIPPER_PAGES.includes(p) : true);
   const unassigned = stopsOf(S.a.date).filter(s=>!s.driver).length;
-  const page = {board:aBoard, add:aAdd, chat:()=>`<h2>連絡チャット</h2><div class="k">ドライバーのスマホのホームに出るチャットと同じものです。「管理」として送信します。</div>${chatBox('admin', true)}`, import:aImport, records:aRecords, master:aMaster}[S.a.page]();
+  const page = {board:aBoard, add:aAdd, chat:()=>`<h2>連絡チャット</h2><div class="k">ドライバーのスマホのホームに出るチャットと同じものです。${isShipper() ? `「荷主（${esc(Cloud.name)}）」` : '「管理」'}として送信します。</div>${chatBox(chatMe(), true)}`, import:aImport, records:aRecords, master:aMaster}[S.a.page]();
   return `<div class="admin">
     <nav class="side" aria-label="管理メニュー"><div class="brand">前田運送 運行管理</div>
       <button data-act="apage" data-page="board" ${S.a.page==='board'?'aria-current="page"':''}>配送ボード ${unassigned?`<span class="pill p-bad">${unassigned}</span>`:''}</button>
@@ -1240,7 +1246,7 @@ function bindInputs(){
 function sendChat(text){
   text = (text || '').trim(); if (!text) return;
   const d = new Date(TODAY + 'T00:00:00');
-  const from = S.view === 'admin' || (CL() && Cloud.role === 'admin') ? 'admin' : S.me;
+  const from = chatFrom();
   const msg = {from, t:`${d.getMonth()+1}/${d.getDate()} ${now()}`, text};
   S.chat.push(msg);
   S.lastRead[from] = S.chat.length;
@@ -1358,7 +1364,7 @@ app.addEventListener('click', e => {
   }
   else if (a === 'sendchat'){ sendChat(document.getElementById('chat-in')?.value); return; }
   else if (a === 'quick'){ sendChat(b.dataset.text); return; }
-  else if (a === 'readchat'){ const list = b.closest('.chat').querySelector('.chat-list'), line = list.querySelector('.new-line'); if (line) list.scrollTo({top: line.offsetTop - list.offsetTop - 8, behavior:'smooth'}); readChat(S.view === 'admin' ? 'admin' : S.me); return; }
+  else if (a === 'readchat'){ const list = b.closest('.chat').querySelector('.chat-list'), line = list.querySelector('.new-line'); if (line) list.scrollTo({top: line.offsetTop - list.offsetTop - 8, behavior:'smooth'}); readChat(chatMe()); return; }
   else if (a === 'copy'){ const t = b.dataset.text; navigator.clipboard?.writeText(t).then(()=>toast('電話番号をコピーしました'), ()=>toast(t)); return; }
   else if (a === 'apage'){ S.a.page = b.dataset.page; S.a.confirmDel = null; }
   else if (a === 'rectab'){ S.a.recTab = b.dataset.t; }
