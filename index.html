@@ -167,7 +167,6 @@ textarea.inp{min-height:96px;font-size:15px}
 .dcdue{background:var(--yel);border:1px solid var(--yel-line);color:var(--ink);border-radius:10px;padding:10px 12px;font-size:14px;font-weight:700}
 .dcrow.eq{grid-template-columns:1fr}
 .dcrow.eq .dcm{justify-content:flex-end}
-.dcnote{grid-column:1/-1}
 .dcbad{display:block;font-size:13px;color:var(--ink)}
 .dcd{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px 20px;padding:6px 0}
 .dcd div{display:flex;flex-direction:column;gap:3px}
@@ -884,6 +883,7 @@ function saveRollcall(){
 /* ---------- 日常点検（日常点検記録表と同じ21項目） ----------
    ○＝良好　×＝異常あり　▲＝異常があったが整備した。※（opt）は毎日でなくてよい項目：DC_CYCLE ヶ月に1回。
    同じ車両で ○ か ▲ が付いたら、次の時期まで灰色で押せない（×のままなら押せる）。時期が来たら黄色に戻り、付けるまで記録できない
+   ×・▲の理由は書かない（点呼のときに口で伝える）。notes があるのは、理由の欄があった頃の記録だけ
    eq＝車によって付いていない装置。「なし」を選べて、次の点検では同じ車両の「なし」を最初から入れておく */
 const DC = [
   ['ブレーキ', [['b1','踏みしろ、きき'], ['b2','液量',{eq:1}], ['b3','空気圧力の上り具合',{eq:1}], ['b4','バルブからの排気音',{eq:1}], ['b5','レバーの引きしろ'], ['b6','チャンバのロッドのストローク・ドラムとライニングとのすき間',{opt:1, eq:1}]]],
@@ -921,7 +921,7 @@ function dcNew(no){
   const last = dcLast(no), items = {};
   DC_ITEMS.forEach(it => { if (it.eq && dcPrev(no, it.k)?.items[it.k] === 'なし') items[it.k] = 'なし'; });
   const place = last?.place || S.dailychecks.find(r => r.driver === S.me)?.place || '';
-  return {day:TODAY, me:S.me, vehicle:no, place, items, notes:{}, memo:''};
+  return {day:TODAY, me:S.me, vehicle:no, place, items, memo:''};
 }
 function dcOpen(){
   let f = null; try { f = JSON.parse(localStorage.getItem(dcKey()) || 'null'); } catch(e){}
@@ -940,7 +940,6 @@ function dDaily(){
     <div class="dcrow ${it.eq ? 'eq' : ''} ${it.opt && v !== 'なし' ? (ok ? 'cyc off' : 'cyc') : ''} ${S.dcMiss && !v ? 'miss' : ''}" id="dc-${it.k}">
       <span class="dcl" id="dcl-${it.k}">${it.opt ? '※' : ''}${esc(it.label)}${it.opt ? `<small>${ok ? `${md(ok.date)}に点検済み・次は${md(ok.next)}から` : v === 'なし' ? '' : pv?.items[it.k] === '×' ? `前回（${md(pv.date)}）×・もう一度点検` : `点検時期です${pv && pv.items[it.k] !== 'なし' ? `（前回 ${md(pv.date)}）` : ''}`}</small>` : ''}</span>
       <span class="dcm" role="group" aria-labelledby="dcl-${it.k}">${marks.map(m => `<button type="button" data-act="dcmark" data-k="${it.k}" data-v="${m}" aria-pressed="${v === m}" aria-label="${DC_NAME[m]}" ${ok ? 'disabled' : ''}>${m}</button>`).join('')}</span>
-      ${!ok && (v === '×' || v === '▲') ? `<input class="inp dcnote" data-dcn="${it.k}" value="${esc(f.notes[it.k] || '')}" placeholder="${v === '×' ? 'どんな異常か（必須）' : 'どう直したか（必須）'}" aria-label="${esc(it.label)}の${v === '×' ? '異常の内容' : '整備の内容'}">` : ''}
     </div>`; };
   return `
   ${done ? `<div class="card row between"><span><b>今日の点検は記録済み</b><br><span class="k">${esc(done.date.slice(11))}・${esc(done.vehicle)}</span></span>${dcPill(done)}</div>` : ''}
@@ -954,7 +953,7 @@ function dDaily(){
     <div class="dch"><b>${g.no}. ${esc(g.name)}</b>${g.items.length > 1 && dcFill(g, f).length ? `<button type="button" class="mini" data-act="dcall" data-g="${g.no}">残りを○</button>` : ''}</div>
     ${g.no === 8 && was.length ? `<div class="k">前回（${esc(last.date.slice(5,10).replace('-','/'))}）×だった所：${was.map(it => esc(`${it.g}の${it.label}`)).join('、')}</div>` : ''}
     ${g.items.map(row).join('')}</section>`; }).join('')}
-  ${bad ? `<div class="alert" role="status">${I.warn}<div>×があります。運行する前に、整備管理者に連絡して、走ってよいか確認してください。</div></div>` : ''}
+  ${bad ? `<div class="alert" role="status">${I.warn}<div>×があります。運行する前に、点呼で内容を伝えて、走ってよいか確認してください。</div></div>` : ''}
   <label class="f">メモ（任意）<input class="inp" data-dcf="memo" value="${esc(f.memo)}"></label>
   ${mine.length ? `<div class="section-t">最近の日常点検</div><div class="card" style="padding:4px 14px">${mine.map(dcLog).join('')}</div>` : ''}
   <div class="fixbar"><button class="btn primary block" data-act="dcsave">${left.length ? `点検を記録する（あと${left.length}項目）` : '点検を記録する'}</button></div>`;
@@ -965,15 +964,12 @@ function dcSave(){
   const jump = k => requestAnimationFrame(() => document.getElementById('dc-' + k)?.scrollIntoView({block:'center'}));
   if (!f.vehicle){ toast('車両を選んでください'); return false; }
   if (left.length){ S.dcMiss = true; toast(`まだ付けていない項目が${left.length}つあります`); jump(left[0].k); return false; }
-  const no = DC_ITEMS.find(it => ['×','▲'].includes(f.items[it.k]) && !(f.notes[it.k] || '').trim());
-  if (no){ toast(`「${no.label}」の内容を書いてください`); jump(no.k); return false; }
-  const vs = Object.values(f.items), notes = {};
-  DC_ITEMS.forEach(it => { if (['×','▲'].includes(f.items[it.k])) notes[it.k] = f.notes[it.k].trim(); });
-  const rec = {date:`${TODAY} ${now()}`, driver:S.me, vehicle:f.vehicle, place:f.place.trim(), items:{...f.items}, notes, memo:f.memo.trim(), result: vs.includes('×') ? '異常あり' : vs.includes('▲') ? '整備済み' : '良好'};
+  const vs = Object.values(f.items);
+  const rec = {date:`${TODAY} ${now()}`, driver:S.me, vehicle:f.vehicle, place:f.place.trim(), items:{...f.items}, memo:f.memo.trim(), result: vs.includes('×') ? '異常あり' : vs.includes('▲') ? '整備済み' : '良好'};
   S.dailychecks.unshift(rec); if (CL()) Cloud.addRecord('dailychecks', rec);
   try { localStorage.removeItem(dcKey()); } catch(e){}
   S.dc = null; S.dcMiss = false;
-  toast(rec.result === '異常あり' ? '記録しました。×があるので、整備管理者に連絡してください' : '日常点検を記録しました');
+  toast(rec.result === '異常あり' ? '記録しました。×の内容は、点呼のときに伝えてください' : '日常点検を記録しました');
   return true;
 }
 // 管理画面：1件分の全項目（紙の記録表と同じ順）
@@ -1377,7 +1373,7 @@ function aRecords(){
     const dcs = S.dailychecks.filter(inRange), ng = dcs.filter(r => r.result === '異常あり').length, o = S.a.dcSet || new Set();
     body = `<div class="row" style="gap:16px;flex-wrap:wrap"><span class="k">${dcs.length}件・行を押すと全部の項目が見られます</span>${ng ? `<span class="pill p-bad">異常あり ${ng}件</span>` : ''}</div>
     ${['dcOp','dcMt'].map(k => (h => h ? `<div class="row" style="gap:12px;flex-wrap:wrap"><span class="k">${k === 'dcOp' ? '運行管理者' : '整備管理者'}の印</span>${h}</div>` : '')(bulk(k, dcs))).join('')}
-    <div class="tblwrap"><table><thead><tr><th>日時</th><th>点検した人</th><th>車両</th><th>結果</th><th>異常・整備の内容</th><th>運行管理者</th><th>整備管理者</th></tr></thead>
+    <div class="tblwrap"><table><thead><tr><th>日時</th><th>点検した人</th><th>車両</th><th>結果</th><th>×・▲の項目</th><th>運行管理者</th><th>整備管理者</th></tr></thead>
     <tbody>${dcs.map((r, i) => { const id = r.id || `${r.date}${r.driver}${i}`, op = o.has(id); return `<tr class="brow" data-act="dcopen" data-id="${esc(id)}"><td>${esc(ymd(r.date))}<br><button class="mini" data-act="dcopen" data-id="${esc(id)}" aria-expanded="${op}" style="margin-top:4px">${op ? '閉じる' : '全項目'}</button></td><td style="white-space:nowrap">${name(r.driver)}</td><td style="white-space:nowrap">${esc(r.vehicle)}${r.place ? `<span class="sub">${esc(r.place)}</span>` : ''}</td><td style="white-space:nowrap">${dcPill(r)}</td><td style="white-space:normal;min-width:10em">${dcBad(r)}${r.memo ? `<span class="sub">${esc(r.memo)}</span>` : ''}</td><td>${stampCell('dcOp', r)}</td><td>${stampCell('dcMt', r)}</td></tr>${op ? `<tr><td colspan="7" style="white-space:normal">${dcDetail(r)}</td></tr>` : ''}`; }).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted)">この期間の日常点検はありません</td></tr>'}</tbody></table></div>`;
   } else if (tab === 'fuel'){
     const L = fus.reduce((a,r) => a + r.liters, 0), KM = fus.reduce((a,r) => a + (r.meter - r.prev), 0);
@@ -1581,7 +1577,6 @@ function sendChat(text){
 app.addEventListener('input', e => {
   const el = e.target;
   if (el.dataset.rf && S.rc){ S.rc[el.dataset.rf] = el.value; return; }
-  if (el.dataset.dcn && S.dc){ S.dc.notes[el.dataset.dcn] = el.value; dcKeep(); return; }
   if (el.dataset.dcf && S.dc){ if (el.dataset.dcf !== 'vehicle'){ S.dc[el.dataset.dcf] = el.value; dcKeep(); } return; }
   if (el.dataset.af && S.a.add){ S.a.add[el.dataset.af] = el.value; }
   else if (el.dataset.lf && S.a.add){ S.a.add.lines[Number(el.dataset.i)][el.dataset.lf] = el.value; }
