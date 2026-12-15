@@ -935,7 +935,7 @@ function dForm(kind){
   }
   if (kind === '報告'){
     return `
-    <label class="f">種類${opt('type',['事故','ヒヤリハット','トラブル'])}</label>
+    <label class="f">種類${opt('type',['事故','トラブル'])}</label>
     <div class="f">場所
       <button type="button" class="btn ${f.lat ? '' : 'primary'} block" data-act="markhere" ${f.locating ? 'disabled' : ''}>${I.pin}${f.locating ? '現在地を調べています…' : f.lat ? '現在地をマークし直す' : '現在地をマーク'}</button>
       <input class="inp" id="f-place" placeholder="ボタンを押すと住所が入ります（手で直せます）" value="${esc(f.place??'')}" aria-label="場所">
