@@ -12,7 +12,7 @@ const WINDOW_DAYS = 7;    // 配送データを画面に読み込むのは、7�
 const REC_DAYS = 40;      // 点呼・給油・報告を画面に読み込むのは40日分（管理画面の「この1ヶ月」用）
 const CHAT_MAX = 300;     // チャットは新しい300件を読み込む
 const PHOTO_PX = 1024;    // 写真は長い辺を1024pxに縮めて保存（数値が読める大きさ）
-const ROLE = { admin: '管理者', driver: 'ドライバー', shipper: '荷主（事務）' };
+const ROLE = { admin: '管理者', driver: 'ドライバー', shipper: '荷主様' };
 // 役職（担当とは別に付ける。いくつでも）。点呼の確認印は運行管理者・補助者、整備記録の確認印は整備管理者・補助者
 const POSTS = ['運行管理者', '運行管理補助者', '整備管理者', '整備管理補助者'];
 
@@ -246,7 +246,7 @@ function showPhoto(id) {
 C.sendChat = msg => {
   if (!C.on) return;
   const d = new Date(), at = Date.now();
-  msg.at = at; msg.name = C.role === 'admin' ? '管理（' + C.name + '）' : C.role === 'shipper' ? '荷主（' + C.name + '）' : C.name;
+  msg.at = at; msg.name = C.role === 'admin' ? '管理（' + C.name + '）' : C.role === 'shipper' ? '荷主様（' + C.name + '）' : C.name;
   db.collection('chat').add({ from: msg.from, name: msg.name, t: msg.t, text: msg.text, at, date: `${ymd(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}` }).catch(e => A.toast('送れませんでした：' + errText(e)));
   markAt(msg.from, at); if (C.role === 'admin' && A.S.me) markAt(A.S.me, at);
 };
@@ -380,7 +380,7 @@ C.membersHTML = function () {
   const f = C.form || (C.form = blank()), rows = C.members;
   const roleSel = (attr, v) => `<select class="inp" ${attr}>${Object.entries(ROLE).map(([k, n]) => `<option value="${k}" ${v === k ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
   return `<h2>従業員・車両</h2>
-  <div class="k">ここに登録した人だけがアプリにログインできます。担当で見られる画面が変わります（荷主（事務）は配送状況を見る・納品追加・連絡チャット・CSV取り込みだけ）。</div>
+  <div class="k">ここに登録した人だけがアプリにログインできます。担当で見られる画面が変わります（荷主様は配送状況を見る・納品追加・連絡チャット・CSV取り込みだけ）。</div>
   <div class="tblwrap"><table><thead><tr><th>氏名</th><th>メールアドレス</th><th>担当</th><th>役職</th><th>担当車両</th><th>電話番号</th><th>免許証の有効期限</th><th></th></tr></thead><tbody>
   ${rows.map(m => C.edit && C.edit.email === m.email ? `<tr>
       <td><input class="inp" data-ce="name" value="${esc(C.edit.name)}"></td><td>${esc(m.email)}</td>

@@ -392,7 +392,7 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script src="maps-config.js?v=2"></script>
 <script src="firebase-config.js?v=1"></script>
-<script src="cloud.js?v=14"></script>
+<script src="cloud.js?v=15"></script>
 <script>
 (() => {
 // 試作のダミーデータは 11/25 の想定。本物のCSVを取り込んだら、本当の今日の日付で動く（useRealDates）
@@ -1479,7 +1479,7 @@ function aVehicles(){
   </tbody></table></div>`;
 }
 const isShipper = () => CL() && Cloud.role === 'shipper';
-// 荷主（事務）が使える画面：配送状況（見るだけ）・納品追加・連絡チャット・CSV取り込み
+// 荷主様が使える画面：配送状況（見るだけ）・納品追加・連絡チャット・CSV取り込み
 const SHIPPER_PAGES = ['board', 'add', 'chat', 'import'];
 // チャットで「自分」にあたる名前（既読の管理に使う）：管理画面は「管理」、荷主は自分のメール、ドライバー画面はそのドライバー
 const chatMe = () => isShipper() ? Cloud.email : S.view === 'admin' ? 'admin' : S.me;
@@ -1489,7 +1489,7 @@ function renderAdmin(){
   if (isShipper() && !SHIPPER_PAGES.includes(S.a.page)) S.a.page = 'board';
   const showP = p => !CL() || (isShipper() ? SHIPPER_PAGES.includes(p) : true);
   const unassigned = stopsOf(S.a.date).filter(s=>!s.driver).length;
-  const page = {board:aBoard, add:aAdd, chat:()=>`<h2>連絡チャット</h2><div class="k">ドライバーのスマホのホームに出るチャットと同じものです。${isShipper() ? `「荷主（${esc(Cloud.name)}）」` : '「管理」'}として送信します。</div>${chatBox(chatMe(), true)}`, import:aImport, records:aRecords, master:aMaster}[S.a.page]();
+  const page = {board:aBoard, add:aAdd, chat:()=>`<h2>連絡チャット</h2><div class="k">ドライバーのスマホのホームに出るチャットと同じものです。${isShipper() ? `「荷主様（${esc(Cloud.name)}）」` : '「管理」'}として送信します。</div>${chatBox(chatMe(), true)}`, import:aImport, records:aRecords, master:aMaster}[S.a.page]();
   return `<div class="admin">
     <nav class="side" aria-label="管理メニュー"><div class="brand">前田運送 運行管理</div>
       <button data-act="apage" data-page="board" ${S.a.page==='board'?'aria-current="page"':''}>配送状況 ${unassigned?`<span class="pill p-bad">${unassigned}</span>`:''}</button>
