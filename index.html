@@ -188,7 +188,10 @@ textarea.inp{min-height:96px;font-size:15px}
 .main h2{margin:0;font-size:22px}
 .dcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
 .dcard{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:12px;display:flex;flex-direction:column;gap:8px}
-.dtel{display:flex;align-items:center;gap:6px;font-size:20px;font-weight:700;letter-spacing:.03em;font-variant-numeric:tabular-nums;color:var(--ink)}
+.dcard[role="button"]{cursor:pointer}
+.dcard[role="button"]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.dtel{display:flex;align-items:center;gap:6px;font-size:20px;font-weight:700;letter-spacing:.03em;font-variant-numeric:tabular-nums;color:var(--ink);text-decoration:none;align-self:flex-start;border-radius:8px;padding:2px 8px 2px 4px;margin-left:-4px}
+a.dtel:hover{background:var(--sunk);color:var(--accent)}
 .dtel svg{width:18px;height:18px;flex:none;color:var(--accent)}
 .dtel.none{font-size:13px;font-weight:400;letter-spacing:0;color:var(--muted)}
 .dtel.none svg{color:var(--muted)}
@@ -950,14 +953,14 @@ function aBoard(){
     <div class="chips"><button class="chip" aria-pressed="${date===TODAY}" data-act="adate" data-date="${TODAY}">今日 ${fmtDate(TODAY)}</button><button class="chip" aria-pressed="${date===TOMORROW}" data-act="adate" data-date="${TOMORROW}">明日 ${fmtDate(TOMORROW)}</button></div></div>
   <div class="dcards">
     ${S.drivers.map(d => { const p = progress(date, d.id), lic = licenseState(d); return `
-      <button class="dcard" style="text-align:left;${S.a.driver===d.id?'border-color:var(--accent)':''}" data-act="afilter" data-id="${d.id}">
+      <div class="dcard" role="button" tabindex="0" style="${S.a.driver===d.id?'border-color:var(--accent)':''}" data-act="afilter" data-id="${d.id}">
         <div class="row between"><b>${esc(d.name)}</b><span class="k">車両 ${esc(d.vehicle||'未登録')}</span></div>
-        ${d.tel ? `<span class="dtel" aria-label="電話番号">${I.phone}${esc(d.tel)}</span>` : `<span class="dtel none">${I.phone}電話番号 未登録</span>`}
+        ${d.tel ? `<a class="dtel" href="tel:${esc(d.tel.replace(/[^\d+]/g,''))}" aria-label="${esc(d.name)}さんに電話する ${esc(d.tel)}">${I.phone}${esc(d.tel)}</a>` : `<span class="dtel none">${I.phone}電話番号 未登録</span>`}
         <div class="row between"><span style="font-size:22px;font-weight:700">${p.done}<span class="k"> / ${p.total}軒</span></span><span class="k">残り ${kg(p.kgLeft)}kg</span></div>
         <div class="bar"><i style="width:${p.total?p.done/p.total*100:0}%"></i></div>
         ${lic==='expired'?`<span class="pill p-bad">免許期限切れ ${esc(d.license.replace(/-/g,'/'))}</span>`:lic==='soon'?`<span class="pill p-warn">免許期限まもなく</span>`:''}
         ${maintDue(d.vehicle).length ? `<span class="pill p-bad" style="align-self:flex-start">点検・整備 ${maintDue(d.vehicle).map(x => x.name).join('・')}</span>` : ''}
-      </button>`; }).join('')}
+      </div>`; }).join('')}
     <button class="dcard" style="text-align:left;${S.a.driver==='none'?'border-color:var(--accent)':''}" data-act="afilter" data-id="none">
       <b>未割り当て</b><span style="font-size:22px;font-weight:700;color:${unassigned?'var(--bad)':'var(--ok)'}">${unassigned}<span class="k"> 軒</span></span>
       <span class="k">${unassigned? 'ドライバーを選んでください' : 'すべて割り当て済み'}</span>
@@ -1335,6 +1338,8 @@ app.addEventListener('click', e => { if (justSwiped){ e.stopPropagation(); e.pre
 
 document.getElementById('sw-driver').onclick = () => { S.view = 'driver'; render(); window.scrollTo(0,0); };
 document.getElementById('sw-admin').onclick = () => { S.view = 'admin'; render(); window.scrollTo(0,0); };
+// ボタン役の枠（ドライバーのカードなど）は Enter / スペースでも押せる
+app.addEventListener('keydown', e => { const t = e.target; if ((e.key === 'Enter' || e.key === ' ') && t.getAttribute && t.getAttribute('role') === 'button' && t.dataset.act){ e.preventDefault(); t.click(); } });
 app.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const a = b.dataset.act;
@@ -1406,7 +1411,8 @@ app.addEventListener('click', e => {
   else if (a === 'adate'){ S.a.date = b.dataset.date; }
   else if (a === 'bopen'){ if (b.tagName === 'TR' && e.target.closest('select,input,textarea,a,label')) return;   // ドライバーの選択などは開け閉めしない
     const o = S.a.open || (S.a.open = new Set()), k = b.dataset.key; o.has(k) ? o.delete(k) : o.add(k); }
-  else if (a === 'afilter'){ S.a.driver = S.a.driver === b.dataset.id ? 'all' : b.dataset.id; }
+  else if (a === 'afilter'){ if (e.target.closest('a[href^="tel:"]')) return;   // 電話番号を押したときは電話だけ
+    S.a.driver = S.a.driver === b.dataset.id ? 'all' : b.dataset.id; }
   else if (a === 'resetcsv'){ if (!S.a.confirmReset){ S.a.confirmReset = true; } else { try { localStorage.removeItem(REAL_KEY); } catch(e){} location.reload(); return; } }
   else if (a === 'applycsv'){ applyCSV(); if (window.__dates?.length){ S.a.date = window.__dates.includes(TODAY) ? TODAY : window.__dates.at(-1); } }
   render();
