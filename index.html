@@ -188,6 +188,10 @@ textarea.inp{min-height:96px;font-size:15px}
 .main h2{margin:0;font-size:22px}
 .dcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
 .dcard{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:12px;display:flex;flex-direction:column;gap:8px}
+.dtel{display:flex;align-items:center;gap:6px;font-size:20px;font-weight:700;letter-spacing:.03em;font-variant-numeric:tabular-nums;color:var(--ink)}
+.dtel svg{width:18px;height:18px;flex:none;color:var(--accent)}
+.dtel.none{font-size:13px;font-weight:400;letter-spacing:0;color:var(--muted)}
+.dtel.none svg{color:var(--muted)}
 .tblwrap{overflow-x:auto;background:var(--surface);border:1px solid var(--line);border-radius:var(--r)}
 table{border-collapse:collapse;width:100%;font-size:14px}
 th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;white-space:nowrap}
@@ -344,7 +348,7 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script src="firebase-config.js?v=1"></script>
-<script src="cloud.js?v=7"></script>
+<script src="cloud.js?v=8"></script>
 <script>
 (() => {
 // 試作のダミーデータは 11/25 の想定。本物のCSVを取り込んだら、本当の今日の日付で動く（useRealDates）
@@ -948,6 +952,7 @@ function aBoard(){
     ${S.drivers.map(d => { const p = progress(date, d.id), lic = licenseState(d); return `
       <button class="dcard" style="text-align:left;${S.a.driver===d.id?'border-color:var(--accent)':''}" data-act="afilter" data-id="${d.id}">
         <div class="row between"><b>${esc(d.name)}</b><span class="k">車両 ${esc(d.vehicle||'未登録')}</span></div>
+        ${d.tel ? `<span class="dtel" aria-label="電話番号">${I.phone}${esc(d.tel)}</span>` : `<span class="dtel none">${I.phone}電話番号 未登録</span>`}
         <div class="row between"><span style="font-size:22px;font-weight:700">${p.done}<span class="k"> / ${p.total}軒</span></span><span class="k">残り ${kg(p.kgLeft)}kg</span></div>
         <div class="bar"><i style="width:${p.total?p.done/p.total*100:0}%"></i></div>
         ${lic==='expired'?`<span class="pill p-bad">免許期限切れ ${esc(d.license.replace(/-/g,'/'))}</span>`:lic==='soon'?`<span class="pill p-warn">免許期限まもなく</span>`:''}

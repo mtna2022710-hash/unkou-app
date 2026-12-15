@@ -114,7 +114,7 @@ function enter() {
 
   unsubs.push(db.collection('members').onSnapshot(qs => {
     C.members = qs.docs.map(d => ({ ...d.data(), email: d.id })).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ja'));
-    S.drivers = C.members.filter(drives).map(m => ({ id: m.email, name: m.name || m.email, vehicle: m.vehicle || '', license: m.license || '', role: m.role === 'admin' ? '管理者・ドライバー' : 'ドライバー' }));
+    S.drivers = C.members.filter(drives).map(m => ({ id: m.email, name: m.name || m.email, vehicle: m.vehicle || '', license: m.license || '', tel: m.tel || '', role: m.role === 'admin' ? '管理者・ドライバー' : 'ドライバー' }));
     const self = S.drivers.findIndex(d => d.id === C.email); if (self > 0) S.drivers.unshift(...S.drivers.splice(self, 1));   // 自分をいちばん上に
     S.staff = C.members.filter(m => !drives(m)).map(m => ({ name: m.name || m.email, role: ROLE[m.role] || m.role }));
     S.drivers.forEach(d => { if (d.vehicle && !S.vehicles.find(v => v.no === d.vehicle)) S.vehicles.push({ no: d.vehicle, meter: 0 }); });
@@ -371,7 +371,7 @@ async function changePw() {
 }
 
 /* ---------- 従業員（メンバー）の管理：管理者だけ ---------- */
-const blank = () => ({ email: '', name: '', role: 'driver', alsoDriver: false, posts: [], vehicle: '', license: '', pw: '' });
+const blank = () => ({ email: '', name: '', role: 'driver', alsoDriver: false, posts: [], vehicle: '', tel: '', license: '', pw: '' });
 const postBoxes = (which, posts, role) => role === 'shipper' ? '<span class="k">—</span>' : `<div class="cl-posts">${POSTS.map(p => `<label><input type="checkbox" data-cpost="${p}" data-which="${which}" ${(posts || []).includes(p) ? 'checked' : ''}> ${p}</label>`).join('')}</div>`;
 const postText = m => (m.posts || []).filter(p => POSTS.includes(p)).join('<br>');
 C.membersHTML = function () {
@@ -379,15 +379,16 @@ C.membersHTML = function () {
   const roleSel = (attr, v) => `<select class="inp" ${attr}>${Object.entries(ROLE).map(([k, n]) => `<option value="${k}" ${v === k ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
   return `<h2>従業員・車両</h2>
   <div class="k">ここに登録した人だけがアプリにログインできます。担当で見られる画面が変わります（荷主（事務）は配送ボードを見る・配送を手で追加・連絡チャット・CSV取り込みだけ）。</div>
-  <div class="tblwrap"><table><thead><tr><th>氏名</th><th>メールアドレス</th><th>担当</th><th>役職</th><th>担当車両</th><th>免許証の有効期限</th><th></th></tr></thead><tbody>
+  <div class="tblwrap"><table><thead><tr><th>氏名</th><th>メールアドレス</th><th>担当</th><th>役職</th><th>担当車両</th><th>電話番号</th><th>免許証の有効期限</th><th></th></tr></thead><tbody>
   ${rows.map(m => C.edit && C.edit.email === m.email ? `<tr>
       <td><input class="inp" data-ce="name" value="${esc(C.edit.name)}"></td><td>${esc(m.email)}</td>
       <td>${m.email === C.email ? ROLE[m.role] : roleSel('data-ce="role"', C.edit.role)}${(m.email === C.email ? m.role : C.edit.role) === 'admin' ? `<label class="row" style="gap:6px;font-size:13px;margin-top:6px"><input type="checkbox" data-ce="alsoDriver" ${C.edit.alsoDriver ? 'checked' : ''}> ドライバーも兼ねる</label>` : ''}</td>
       <td>${postBoxes('e', C.edit.posts, m.email === C.email ? m.role : C.edit.role)}</td>
       <td><input class="inp" data-ce="vehicle" value="${esc(C.edit.vehicle)}" style="width:90px"></td>
+      <td><input class="inp" data-ce="tel" type="tel" value="${esc(C.edit.tel)}" placeholder="090-0000-0000" style="width:150px"></td>
       <td><input class="inp" data-ce="license" type="date" value="${esc(C.edit.license)}"></td>
       <td class="row" style="gap:6px"><button class="mini" data-cact="msave">保存</button><button class="mini" data-cact="mcancel">やめる</button></td></tr>`
-    : `<tr><td><b>${esc(m.name || '')}</b></td><td>${esc(m.email)}</td><td>${esc(ROLE[m.role] || m.role)}${drives(m) && m.role === 'admin' ? '・ドライバー' : ''}</td><td>${postText(m)}</td><td>${esc(m.vehicle || '')}</td><td>${m.license ? esc(m.license.replace(/-/g, '/')) : ''}</td>
+    : `<tr><td><b>${esc(m.name || '')}</b></td><td>${esc(m.email)}</td><td>${esc(ROLE[m.role] || m.role)}${drives(m) && m.role === 'admin' ? '・ドライバー' : ''}</td><td>${postText(m)}</td><td>${esc(m.vehicle || '')}</td><td style="white-space:nowrap">${esc(m.tel || '')}</td><td>${m.license ? esc(m.license.replace(/-/g, '/')) : ''}</td>
       <td class="row" style="gap:6px"><button class="mini" data-cact="medit" data-id="${esc(m.email)}">直す</button>${m.email === C.email ? '' : C.confirmDel === m.email
         ? `<button class="mini danger" data-cact="mdel" data-id="${esc(m.email)}">本当に外す</button><button class="mini" data-cact="mdelno">やめる</button>`
         : `<button class="mini" data-cact="mdelask" data-id="${esc(m.email)}">外す</button>`}</td></tr>`).join('')}
@@ -399,6 +400,7 @@ C.membersHTML = function () {
       <label class="f">担当${roleSel('data-cf="role"', f.role)}${f.role === 'admin' ? `<label class="row" style="gap:6px;font-size:13px;margin-top:4px"><input type="checkbox" data-cf="alsoDriver" ${f.alsoDriver ? 'checked' : ''}> ドライバーも兼ねる</label>` : ''}</label>
       <div class="f">役職（いくつでも・なしでもOK）${postBoxes('f', f.posts, f.role)}</div>
       <label class="f">担当車両<input class="inp" data-cf="vehicle" value="${esc(f.vehicle)}" placeholder="例 1155"></label>
+      <label class="f">電話番号<input class="inp" data-cf="tel" type="tel" value="${esc(f.tel)}" placeholder="例 090-0000-0000"></label>
       <label class="f">免許証の有効期限<input class="inp" data-cf="license" type="date" value="${esc(f.license)}"></label>
       <label class="f">最初のパスワード<input class="inp" data-cf="pw" type="text" autocomplete="off" value="${esc(f.pw)}" placeholder="6文字以上"></label>
     </div>
@@ -420,7 +422,7 @@ async function addMember() {
       try { await sub.auth().createUserWithEmailAndPassword(email, f.pw); await sub.auth().signOut(); }
       catch (e) { if (/email-already-in-use/.test(e.code || '')) note = '（ログインはもうあったので、パスワードは変わっていません）'; else throw e; }
     }
-    await db.collection('members').doc(email).set({ name, role: f.role, alsoDriver: f.role === 'admin' && !!f.alsoDriver, posts: f.role === 'shipper' ? [] : (f.posts || []), vehicle: f.vehicle.trim(), license: f.license || '' });
+    await db.collection('members').doc(email).set({ name, role: f.role, alsoDriver: f.role === 'admin' && !!f.alsoDriver, posts: f.role === 'shipper' ? [] : (f.posts || []), vehicle: f.vehicle.trim(), tel: (f.tel || '').trim(), license: f.license || '' });
     A.toast(`${name}さんを登録しました${note}`);
     C.form = blank();
   } catch (e) { A.toast('登録できませんでした：' + errText(e)); }
@@ -443,11 +445,11 @@ function onClick(e) {
   if (a === 'photo') { showPhoto(b.dataset.id); return; }
   if (a === 'pwopen') { pwDialog(); return; }
   if (a === 'pwclose') { document.getElementById('cl-pwdlg')?.remove(); return; }
-  if (a === 'medit') { const m = C.members.find(x => x.email === b.dataset.id); C.edit = { email: m.email, name: m.name || '', role: m.role, alsoDriver: m.alsoDriver === true, posts: (m.posts || []).slice(), vehicle: m.vehicle || '', license: m.license || '' }; C.confirmDel = null; }
+  if (a === 'medit') { const m = C.members.find(x => x.email === b.dataset.id); C.edit = { email: m.email, name: m.name || '', role: m.role, alsoDriver: m.alsoDriver === true, posts: (m.posts || []).slice(), vehicle: m.vehicle || '', tel: m.tel || '', license: m.license || '' }; C.confirmDel = null; }
   else if (a === 'mcancel') C.edit = null;
   else if (a === 'msave') {
     const ed = C.edit; if (!ed.name.trim()) { A.toast('氏名を入れてください'); return; }
-    const data = { name: ed.name.trim(), vehicle: ed.vehicle.trim(), license: ed.license || '' };
+    const data = { name: ed.name.trim(), vehicle: ed.vehicle.trim(), tel: (ed.tel || '').trim(), license: ed.license || '' };
     if (ed.email !== C.email) data.role = ed.role;
     const r = data.role || C.members.find(x => x.email === ed.email)?.role;
     data.alsoDriver = r === 'admin' && !!ed.alsoDriver;
