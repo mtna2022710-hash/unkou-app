@@ -891,12 +891,31 @@ function loadGmaps(){
 // 「日本、〒530-0001 大阪府…３丁目１−１」→「大阪府…3丁目1-1」
 const tidyAddr = t => String(t || '').replace(/^日本、?\s*/, '').replace(/〒?\s*\d{3}[-－]\d{4}\s*/, '')
   .replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/(\d)[−－‐](?=\d)/g, '$1-').trim();
+// Googleの住所の部品（小さい順に並んでいる）を逆にして、日本の並び（府県→市→町→番地）で組み立てる。
+// 端末の言語や結果の種類によって「1-1 梅田3丁目, 北区, …, 日本」のように逆になって届くことがあるため
+const hanNum = t => String(t || '').replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
+function compAddr(r){
+  const skip = ['country', 'postal_code', 'postal_code_prefix', 'postal_code_suffix', 'plus_code', 'route', 'colloquial_area', 'establishment', 'point_of_interest'];
+  const parts = (r?.address_components || []).filter(c => !c.types.some(t => skip.includes(t))).map(c => hanNum(c.long_name).trim()).filter(Boolean).reverse();
+  let out = '', last = '';
+  parts.forEach(p => {
+    const num = /^\d+$/.test(p);
+    if (!num && p === last) return;   // 同じ地名が2回来たら1回だけ
+    out += (num && /\d$/.test(out)) ? '-' + p : p;
+    last = p;
+  });
+  // 駅・店などの名前が付いていれば後ろに足す（日本の並びの住所が届いたときだけ）
+  const f = tidyAddr(r?.formatted_address);
+  const rest = f.startsWith(out) ? f.slice(out.length) : '';
+  if (out && /^\s+\S/.test(rest)) out += ' ' + rest.trim();
+  return out;
+}
 async function googleAddr(lat, lng){
   await loadGmaps();
   const {results} = await new google.maps.Geocoder().geocode({location:{lat, lng}, language:'ja', region:'JP'});
   // いちばん細かい結果（番地・建物名まで）を使う。「Plus Code」（記号の住所）は飛ばす
   const best = results.find(r => !r.types.includes('plus_code')) || results[0];
-  return best ? tidyAddr(best.formatted_address) : '';
+  return best ? (compAddr(best) || tidyAddr(best.formatted_address)) : '';
 }
 async function osmAddr(lat, lng){
   const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=18&accept-language=ja`);
