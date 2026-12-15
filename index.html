@@ -163,6 +163,8 @@ textarea.inp{min-height:96px;font-size:15px}
 .dcrow.cyc.off .dcm button{border-width:1px;border-color:var(--line);background:transparent;color:var(--muted);opacity:.45;cursor:not-allowed}
 .dcrow.cyc.off .dcm button[aria-pressed="true"]{border-width:2px;border-color:var(--muted);opacity:.9}
 .dcy{background:var(--yel);color:var(--ink);padding:1px 6px;border-radius:5px}
+.tile .pill.dcy{color:var(--ink);padding:3px 10px;border-radius:99px}
+.dcdue{background:var(--yel);border:1px solid var(--yel-line);color:var(--ink);border-radius:10px;padding:10px 12px;font-size:14px;font-weight:700}
 .dcrow.eq{grid-template-columns:1fr}
 .dcrow.eq .dcm{justify-content:flex-end}
 .dcnote{grid-column:1/-1}
@@ -881,12 +883,12 @@ function saveRollcall(){
 }
 /* ---------- 日常点検（日常点検記録表と同じ21項目） ----------
    ○＝良好　×＝異常あり　▲＝異常があったが整備した。※（opt）は毎日でなくてよい項目：DC_CYCLE ヶ月に1回。
-   同じ車両で ○ か ▲ が付いたら、次の時期まで灰色で押せない（×のままなら押せる）。時期が来ていても空のまま記録はできる
+   同じ車両で ○ か ▲ が付いたら、次の時期まで灰色で押せない（×のままなら押せる）。時期が来たら黄色に戻り、付けるまで記録できない
    eq＝車によって付いていない装置。「なし」を選べて、次の点検では同じ車両の「なし」を最初から入れておく */
 const DC = [
-  ['ブレーキ', [['b1','踏みしろ、きき'], ['b2','液量',{eq:1}], ['b3','空気圧力の上り具合',{eq:1}], ['b4','バルブからの排気音',{eq:1}], ['b5','レバーの引きしろ'], ['b6','チャンバのロッドのストローク・ドラムとライニングとのすき間',{opt:1}]]],
+  ['ブレーキ', [['b1','踏みしろ、きき'], ['b2','液量',{eq:1}], ['b3','空気圧力の上り具合',{eq:1}], ['b4','バルブからの排気音',{eq:1}], ['b5','レバーの引きしろ'], ['b6','チャンバのロッドのストローク・ドラムとライニングとのすき間',{opt:1, eq:1}]]],
   ['タイヤ', [['t1','空気圧'], ['t2','亀裂・損傷・異常磨耗'], ['t3','溝の深さ',{opt:1}], ['t4','ホイールナット・ボルトの取付状態等']]],
-  ['バッテリ', [['y1','液量',{opt:1}]]],
+  ['バッテリ', [['y1','液量',{opt:1, eq:1}]]],
   ['原動機', [['e1','冷却水の量',{opt:1}], ['e2','ファン・ベルトの張り具合、損傷',{opt:1}], ['e3','エンジン・オイルの量',{opt:1}], ['e4','かかり具合、異音',{opt:1}], ['e5','低速、加速の状態',{opt:1}]]],
   ['燈火装置及び方向指示器', [['l1','点灯・点滅具合、汚れ及び損傷']]],
   ['ウィンド・ウォッシャ及びワイパー', [['w1','液量、噴射状態',{opt:1}], ['w2','ワイパー払拭状態',{opt:1}]]],
@@ -896,13 +898,16 @@ const DC = [
 const DC_ITEMS = DC.flatMap(g => g.items.map(it => ({...it, g:g.name})));
 const DC_CYCLE = 1;   // ※の点検の周期（ヶ月）
 // ※の項目が済んでいるか：その車両でいちばん新しく付けた印が ○ か ▲ で、周期の中なら {date, mark, next}
+const dcPrev = (no, k) => S.dailychecks.filter(x => x.vehicle === no && x.items?.[k]).sort((a,b) => b.date.localeCompare(a.date))[0] || null;   // その項目にいちばん新しく印を付けた記録
 function dcDone(no, it){
   if (!it.opt || !no) return null;
-  const r = S.dailychecks.filter(x => x.vehicle === no && x.items?.[it.k]).sort((a,b) => b.date.localeCompare(a.date))[0];
-  if (!r || r.items[it.k] === '×') return null;
+  const r = dcPrev(no, it.k);
+  if (!r || !['○','▲'].includes(r.items[it.k])) return null;
   const next = addMonths(r.date, DC_CYCLE);
   return next > TODAY ? {date:r.date.slice(0,10), mark:r.items[it.k], next} : null;
 }
+// 点検時期が来ている※の項目（「なし」の装置は除く）
+const dcDue = no => no ? DC_ITEMS.filter(it => it.opt && !dcDone(no, it) && dcPrev(no, it.k)?.items[it.k] !== 'なし') : [];
 const md = d => `${Number(d.slice(5,7))}/${Number(d.slice(8,10))}`;
 const DC_NAME = {'○':'良好', '×':'異常あり', '▲':'異常があったが整備した', 'なし':'この装置は付いていない'};
 const dcLast = no => S.dailychecks.filter(r => r.vehicle === no).sort((a,b) => b.date.localeCompare(a.date))[0] || null;
@@ -914,7 +919,7 @@ const dcKey = () => `mu.dc.${S.me}`;
 function dcKeep(){ try { localStorage.setItem(dcKey(), JSON.stringify(S.dc)); } catch(e){} }
 function dcNew(no){
   const last = dcLast(no), items = {};
-  DC_ITEMS.forEach(it => { if (it.eq && last?.items?.[it.k] === 'なし') items[it.k] = 'なし'; });
+  DC_ITEMS.forEach(it => { if (it.eq && dcPrev(no, it.k)?.items[it.k] === 'なし') items[it.k] = 'なし'; });
   const place = last?.place || S.dailychecks.find(r => r.driver === S.me)?.place || '';
   return {day:TODAY, me:S.me, vehicle:no, place, items, notes:{}, memo:''};
 }
@@ -923,17 +928,17 @@ function dcOpen(){
   S.dc = f && f.day === TODAY && f.me === S.me && f.items ? f : dcNew(drv(S.me)?.vehicle || '');
 }
 // 「残りを○」で入れてよい項目。車によって付いていない装置は、前回その車両で点検していたときだけ
-const dcFill = (g, f) => g.items.filter(it => !f.items[it.k] && !dcDone(f.vehicle, it) && (!it.eq || ['○','×','▲'].includes(dcLast(f.vehicle)?.items?.[it.k])));
-const dcLeft = f => DC_ITEMS.filter(it => !it.opt && !f.items[it.k]);
+const dcFill = (g, f) => g.items.filter(it => !f.items[it.k] && !dcDone(f.vehicle, it) && (!it.eq || ['○','×','▲'].includes(dcPrev(f.vehicle, it.k)?.items[it.k])));
+const dcLeft = f => DC_ITEMS.filter(it => !f.items[it.k] && !dcDone(f.vehicle, it));
 const dcLog = r => `<div class="log"><span><b>${esc(r.vehicle)}</b> ${dcPill(r)}${dcBad(r)}${r.memo ? `<br><span class="k">${esc(r.memo)}</span>` : ''}</span><span class="k" style="text-align:right">${esc(r.date.slice(5).replace('-','/'))}</span></div>`;
 function dDaily(){
   const f = S.dc, left = dcLeft(f), done = f.vehicle ? dcToday(f.vehicle, S.me) : null, last = dcLast(f.vehicle);
   const nos = [...new Set([drv(S.me)?.vehicle, f.vehicle, ...S.vehicles.map(v => v.no)].filter(Boolean))];
   const bad = DC_ITEMS.some(it => f.items[it.k] === '×' && !dcDone(f.vehicle, it)), was = last ? DC_ITEMS.filter(it => last.items?.[it.k] === '×') : [];
   const mine = S.dailychecks.filter(r => r.driver === S.me).slice(0, 5);
-  const row = it => { const ok = dcDone(f.vehicle, it), v = ok ? ok.mark : f.items[it.k] || '', marks = it.eq ? ['なし','○','×','▲'] : ['○','×','▲']; return `
-    <div class="dcrow ${it.eq ? 'eq' : ''} ${it.opt ? (ok ? 'cyc off' : 'cyc') : ''} ${S.dcMiss && !it.opt && !v ? 'miss' : ''}" id="dc-${it.k}">
-      <span class="dcl" id="dcl-${it.k}">${it.opt ? '※' : ''}${esc(it.label)}${it.opt ? `<small>${ok ? `${md(ok.date)}に点検済み・次は${md(ok.next)}から` : `${DC_CYCLE}ヶ月に1回`}</small>` : ''}</span>
+  const row = it => { const ok = dcDone(f.vehicle, it), pv = it.opt ? dcPrev(f.vehicle, it.k) : null, v = ok ? ok.mark : f.items[it.k] || '', marks = it.eq ? ['なし','○','×','▲'] : ['○','×','▲']; return `
+    <div class="dcrow ${it.eq ? 'eq' : ''} ${it.opt && v !== 'なし' ? (ok ? 'cyc off' : 'cyc') : ''} ${S.dcMiss && !v ? 'miss' : ''}" id="dc-${it.k}">
+      <span class="dcl" id="dcl-${it.k}">${it.opt ? '※' : ''}${esc(it.label)}${it.opt ? `<small>${ok ? `${md(ok.date)}に点検済み・次は${md(ok.next)}から` : v === 'なし' ? '' : pv?.items[it.k] === '×' ? `前回（${md(pv.date)}）×・もう一度点検` : `点検時期です${pv && pv.items[it.k] !== 'なし' ? `（前回 ${md(pv.date)}）` : ''}`}</small>` : ''}</span>
       <span class="dcm" role="group" aria-labelledby="dcl-${it.k}">${marks.map(m => `<button type="button" data-act="dcmark" data-k="${it.k}" data-v="${m}" aria-pressed="${v === m}" aria-label="${DC_NAME[m]}" ${ok ? 'disabled' : ''}>${m}</button>`).join('')}</span>
       ${!ok && (v === '×' || v === '▲') ? `<input class="inp dcnote" data-dcn="${it.k}" value="${esc(f.notes[it.k] || '')}" placeholder="${v === '×' ? 'どんな異常か（必須）' : 'どう直したか（必須）'}" aria-label="${esc(it.label)}の${v === '×' ? '異常の内容' : '整備の内容'}">` : ''}
     </div>`; };
@@ -943,7 +948,8 @@ function dDaily(){
     <label class="f">車両<select class="inp" data-dcf="vehicle">${nos.length ? '' : '<option value="">車両が登録されていません</option>'}${nos.map(n => `<option value="${esc(n)}" ${n === f.vehicle ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
     <label class="f">点検場所<input class="inp" data-dcf="place" value="${esc(f.place)}" placeholder="例 本社車庫"></label>
   </div>
-  <div class="dckey"><span><b class="ok-t">○</b> 良好</span><span><b class="bad-t">×</b> 異常あり</span><span><b style="color:var(--warn)">▲</b> 異常があったが整備した</span><span><b>なし</b> その装置が付いていない車</span><span><b class="dcy">※ 黄色</b> ${DC_CYCLE}ヶ月に1回の点検。済んだらグレーになって、次の時期まで押せません</span></div>
+  ${(n => n ? `<div class="dcdue">点検時期が来ている※の項目が${n}つあります（黄色）</div>` : '')(dcDue(f.vehicle).filter(it => !f.items[it.k]).length)}
+  <div class="dckey"><span><b class="ok-t">○</b> 良好</span><span><b class="bad-t">×</b> 異常あり</span><span><b style="color:var(--warn)">▲</b> 異常があったが整備した</span><span><b>なし</b> その装置がない車</span><span><b class="dcy">※ 黄色</b> 点検時期が来ています（${DC_CYCLE}ヶ月に1回）。済んだらグレーになって、次の時期まで押せません</span></div>
   ${DC.map(g => { return `<section class="card dcg" aria-label="${esc(g.name)}">
     <div class="dch"><b>${g.no}. ${esc(g.name)}</b>${g.items.length > 1 && dcFill(g, f).length ? `<button type="button" class="mini" data-act="dcall" data-g="${g.no}">残りを○</button>` : ''}</div>
     ${g.no === 8 && was.length ? `<div class="k">前回（${esc(last.date.slice(5,10).replace('-','/'))}）×だった所：${was.map(it => esc(`${it.g}の${it.label}`)).join('、')}</div>` : ''}
@@ -981,7 +987,7 @@ function dRecords(){
   return `
   <div class="tiles">
     ${canRollcall() ? `<button class="tile" data-act="rcnew">${I.check}<b>点呼をとる</b><span>運行管理者・補助者が記録</span></button>` : ''}
-    <button class="tile" data-act="daily">${I.rec}<b>日常点検</b>${(r => r ? dcPill(r) : '<span class="pill p-warn">今日はまだ</span>')(S.dailychecks.find(r => r.driver === S.me && r.date.startsWith(TODAY)))}</button>
+    <button class="tile" data-act="daily">${I.rec}<b>日常点検</b>${(r => r ? dcPill(r) : '<span class="pill p-warn">今日はまだ</span>')(S.dailychecks.find(r => r.driver === S.me && r.date.startsWith(TODAY)))}${(n => n ? `<span class="pill dcy">※点検時期 ${n}件</span>` : '')(dcDue(drv(S.me)?.vehicle).length)}</button>
     <button class="tile" data-act="form" data-kind="給油">${I.fuel}<b>給油</b><span>燃費は自動で計算</span></button>
     <button class="tile" data-act="form" data-kind="報告">${I.warn}<b>トラブル報告</b><span>現在地・写真つきで送る</span></button>
     <button class="tile" data-act="maint" ${due?'style="border-color:var(--bad)"':''}>${I.oil}<b>点検・整備</b>${due ? `<span class="pill p-bad">期限が来ている ${due}件</span>` : '<span>オイル・バッテリー・タイヤなど</span>'}</button>
