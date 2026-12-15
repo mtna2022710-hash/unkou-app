@@ -392,7 +392,7 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script src="maps-config.js?v=2"></script>
 <script src="firebase-config.js?v=1"></script>
-<script src="cloud.js?v=12"></script>
+<script src="cloud.js?v=13"></script>
 <script>
 (() => {
 // 試作のダミーデータは 11/25 の想定。本物のCSVを取り込んだら、本当の今日の日付で動く（useRealDates）
@@ -433,7 +433,7 @@ const S = {
   ],
   staff:[{name:'前田 管理', role:'管理者'},{name:'本部 担当', role:'管理者'}],
   vehicles:[{no:'1155', meter:216480, oil:'2026-08-27'},{no:'1162', meter:143902, oil:'2026-10-02'},{no:'1170', meter:98211, oil:'2026-06-18'}],
-  items:[], rollcalls:[], fuels:[], reports:[], maint:[], dailychecks:[],
+  items:[], rollcalls:[], fuels:[], reports:[], maint:[], dailychecks:[], returns:[],
   chatDraft:'', demoIn:0,
   lastRead:{d1:3, d2:5, d3:4, admin:5},
   chat:[
@@ -509,8 +509,8 @@ const maintCycle = d => d.cycle ? d.cycle : d.km ? `${d.km.toLocaleString()}km�
 const maintLast = st => !st.last ? 'なし' : `${st.last.date.slice(0,10).replace(/-/g,'/')}${st.last.meter ? `・${Number(st.last.meter).toLocaleString()}km` : ''}`;
 const pad2 = n => String(n).padStart(2,'0');
 function addMonths(ds, n){ const d = new Date(ds.slice(0,10) + 'T00:00:00'), day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + n); d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); return `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}`; }
-// その車両の今のメーター（車両台帳・点呼・給油のうち一番大きい数字）
-function curMeter(no){ return Math.max(S.vehicles.find(x => x.no === no)?.meter || 0, ...S.rollcalls.filter(r => r.vehicle === no && r.meter).map(r => Number(r.meter)), ...S.fuels.filter(r => r.vehicle === no).map(r => Number(r.meter)), ...S.maint.filter(r => r.vehicle === no && r.meter).map(r => Number(r.meter))); }
+// その車両の今のメーター（車両台帳・点呼・帰庫報告・給油のうち一番大きい数字）
+function curMeter(no){ return Math.max(...retLive(no).map(r => Number(r.meter)), S.vehicles.find(x => x.no === no)?.meter || 0, ...S.rollcalls.filter(r => r.vehicle === no && r.meter).map(r => Number(r.meter)), ...S.fuels.filter(r => r.vehicle === no).map(r => Number(r.meter)), ...S.maint.filter(r => r.vehicle === no && r.meter).map(r => Number(r.meter))); }
 // エレメントは、オイル交換と一緒に替えた記録（element:true）も数える
 function lastMaint(no, k){ return S.maint.filter(m => m.vehicle === no && (m.kind === k || (k === 'element' && m.element))).sort((a,b) => b.date.localeCompare(a.date))[0] || null; }
 function maintState(no, def){
@@ -831,10 +831,21 @@ function dStamp(){
    疾病／疲労／睡眠不足などの状況・日常点検（乗務前）・車両／道路／運行の状況（乗務後）・指示事項 */
 const canRollcall = () => canStamp('rollcalls');
 const rcBlank = () => ({driver:'', vehicle:'', kind:'出庫', method:'対面', when:`${TODAY}T${now()}`, alcUsed:'使用', drunk:'', health:'', check:'', meter:'', road:'', instr:'', memo:'', photo:null});
+// 点呼のメーター：帰庫は今日の帰庫報告、出庫は前回の帰庫の数字を入れる。手で直したら（mTouched）触らない
+function rcAuto(f){
+  if (!f.vehicle) return {meter:'', note:''};
+  const when = (f.when || `${TODAY}T${now()}`).replace('T', ' ').slice(0, 16), out = f.kind === '出庫';
+  const r = out ? lastBack(f.vehicle, when) : retFor(f.driver, when, f.vehicle);
+  if (!r) return {meter:'', note: out ? '前回の帰庫の記録がありません' : f.driver ? '帰庫報告がまだ来ていません（来たら自動で入ります）' : ''};
+  const at = r.date.slice(5,16).replace('-','/'), km = `${Number(r.meter).toLocaleString()} km`;
+  return {meter:String(r.meter), note: f.mTouched && Number(f.meter) !== Number(r.meter) ? `${out ? '前回の帰庫' : '帰庫報告'}は ${km}（${at}）` : `${out ? '前回の帰庫' : '帰庫報告'}（${at}）の数字を入れています`};
+}
+function rcFill(f){ const a = rcAuto(f); if (!f.mTouched) f.meter = a.meter; return a.note; }
+function rcSync(){ const f = S.rc, note = rcFill(f), i = document.getElementById('rc-meter'), n = document.getElementById('rc-note'); if (i && i.value !== f.meter) i.value = f.meter; if (n) n.textContent = note; }   // 入力の途中なので、描き直さずにここだけ変える
+function rcPick(f){ const r = f.kind === '帰庫' ? retFor(f.driver, f.when || TODAY) : null; if (r) f.vehicle = r.vehicle; f.mTouched = false; }   // 別の車で帰ってきた日は、報告の車両に合わせる
 function rcForm(){
-  const f = S.rc || (S.rc = rcBlank());
+  const f = S.rc || (S.rc = rcBlank()), mNote = rcFill(f);
   const opt = (name, vals) => `<div class="opt ${vals.length===3?'three':''}" role="group">${vals.map(x=>`<button type="button" aria-pressed="${f[name]===x}" data-act="rcopt" data-name="${name}" data-val="${esc(x)}">${esc(x)}</button>`).join('')}</div>`;
-  const lb = f.kind === '出庫' && f.vehicle ? lastBack(f.vehicle) : null;
   const ds = S.drivers.filter(d => !CL() || d.id !== Cloud.email);
   return `
   <div class="rcform">
@@ -855,7 +866,7 @@ function rcForm(){
     </div>
     ${f.drunk === 'あり' ? `<div class="alert">${I.warn}<div>酒気帯びありの場合は乗務させないでください。</div></div>` : ''}
     <div class="fgrid">
-      <label class="f">メーター（km）${lb ? `<small>前回の帰庫 ${Number(lb.meter).toLocaleString()} km</small>` : ''}<input class="inp" data-rf="meter" inputmode="numeric" value="${esc(f.meter)}" placeholder="例 123456"></label>
+      <label class="f">メーター（km）<small id="rc-note">${esc(mNote)}</small><input class="inp" id="rc-meter" data-rf="meter" inputmode="numeric" value="${esc(f.meter)}" placeholder="例 123456"></label>
       ${f.kind === '帰庫' ? `<label class="f">車両・道路・運行の状況<input class="inp" data-rf="road" value="${esc(f.road)}" placeholder="例 異常なし"></label>` : ''}
       <label class="f">指示事項<input class="inp" data-rf="instr" value="${esc(f.instr)}" placeholder="例 雨のため速度控えめに"></label>
       <label class="f">その他<input class="inp" data-rf="memo" value="${esc(f.memo)}" placeholder="（あれば）"></label>
@@ -879,6 +890,50 @@ function saveRollcall(){
   if (CL()) Cloud.addRecord('rollcalls', rec);
   toast(`${drv(f.driver)?.name ?? ''}さんの${f.kind}点呼を記録しました${f.drunk === 'あり' ? '（酒気帯びあり）' : ''}`);
   S.rc = null; return true;
+}
+/* ---------- 帰庫報告（ドライバーが帰ってきたときのメーターを入れる） ----------
+   ここで入れた数字が、その日の帰庫点呼と、次の出庫点呼のメーターに自動で入る。
+   同じ日に入れ直したら、新しい方を使う（間違えたときの直し方） */
+function byNew(a, b){ return b.date.localeCompare(a.date) || (b.at || 0) - (a.at || 0); }   // const にすると、上のダミーデータ作りから呼べない
+function retLive(no){ const a = S.returns.filter(r => r.vehicle === no && r.meter).sort(byNew), seen = new Set();
+  return a.filter(r => { const k = r.driver + r.date.slice(0,10); if (seen.has(k)) return false; seen.add(k); return true; }); }
+// その運転者の帰庫報告（点呼の日時と同じ日。日付をまたいだ点呼なら前の日の午後の分も）
+function retFor(id, when, no){
+  const day = when.slice(0,10); if (!id || !day) return null;
+  const d = new Date(day + 'T00:00:00'); d.setDate(d.getDate() - 1);
+  const prev = Number(when.slice(11,13)) < 6 ? `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}` : '';
+  return S.returns.filter(r => r.driver === id && r.meter && (!no || r.vehicle === no) && (r.date.startsWith(day) || (prev && r.date.startsWith(prev) && r.date.slice(11) >= '12:00'))).sort(byNew)[0] || null;
+}
+const retToday = () => S.returns.filter(r => r.driver === S.me && r.date.startsWith(TODAY)).sort(byNew)[0] || null;
+// 打ち間違いに気づくための、ひとつ前のメーター（今日の自分の帰庫の分は除く）
+function retPrev(no){
+  const mineToday = r => r.driver === S.me && r.date.startsWith(TODAY);
+  return [...S.rollcalls.filter(r => r.meter && !(r.kind === '帰庫' && mineToday(r))), ...S.fuels.filter(r => r.meter), ...retLive(no).filter(r => !mineToday(r))].filter(r => r.vehicle === no).sort(byNew)[0] || null;
+}
+const retOdd = (no, m) => { const p = retPrev(no); if (!p) return ''; const d = m - Number(p.meter);
+  return d < 0 ? `前の記録（${Number(p.meter).toLocaleString()} km）より少ない数字です` : d > 1500 ? `前の記録（${Number(p.meter).toLocaleString()} km）より ${d.toLocaleString()} km も増えています` : ''; };
+function retOpen(){ S.d.form = {veh: retToday()?.vehicle || S.dailychecks.find(r => r.driver === S.me && r.date.startsWith(TODAY))?.vehicle || drv(S.me)?.vehicle || '', meter:null}; S.d.screen = {type:'ret'}; }
+function dReturn(){
+  const f = S.d.form, done = retToday(), p = f.veh ? retPrev(f.veh) : null, odd = f.warn && f.warn === f.meter ? retOdd(f.veh, f.meter) : '';
+  const nos = [...new Set([drv(S.me)?.vehicle, f.veh, ...S.vehicles.map(v => v.no)].filter(Boolean))], mine = S.returns.filter(r => r.driver === S.me).sort(byNew).slice(0, 5);
+  return `
+  ${done ? `<div class="card"><b>今日の帰庫は報告済み</b><br><span class="k">${esc(done.date.slice(11))}・${esc(done.vehicle)}・${Number(done.meter).toLocaleString()} km</span><br><span class="k">間違えたときは、もう一度入れると新しい方が使われます</span></div>` : ''}
+  <label class="f">車両<select class="inp" id="f-veh">${nos.length ? '' : '<option value="">車両が登録されていません</option>'}${nos.map(n => `<option value="${esc(n)}" ${n === f.veh ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
+  <label class="f">帰庫時のメーター（km）${p ? `<small>前の記録 ${Number(p.meter).toLocaleString()} km（${esc(p.date.slice(5,16).replace('-','/'))}）</small>` : ''}<input class="inp" id="f-meter" inputmode="numeric" placeholder="例 123456" value="${f.meter ?? ''}" style="font-size:22px;font-weight:700"></label>
+  ${odd ? `<div class="alert" role="alert">${I.warn}<div>${esc(odd)}。合っていたら、もう一度ボタンを押してください。</div></div>` : ''}
+  <div class="k">この数字は、今日の帰庫点呼と次の出庫点呼のメーターに自動で入ります</div>
+  ${mine.length ? `<div class="section-t">最近の帰庫報告</div><div class="card" style="padding:4px 14px">${mine.map(r => `<div class="log"><span><b>${Number(r.meter).toLocaleString()} km</b><br><span class="k">${esc(r.vehicle)}</span></span><span class="k" style="text-align:right">${esc(r.date.slice(5).replace('-','/'))}</span></div>`).join('')}</div>` : ''}
+  <div class="fixbar"><button class="btn primary block" data-act="retsave">${odd ? 'この数字で報告する' : '帰庫を報告する'}</button></div>`;
+}
+function retSave(){   // true＝画面を描き直す
+  const f = S.d.form;
+  if (!f.veh){ toast('車両を選んでください'); return false; }
+  if (!f.meter){ toast('メーターを入れてください'); return false; }
+  f.meter = Math.round(f.meter);
+  if (f.warn !== f.meter && retOdd(f.veh, f.meter)){ f.warn = f.meter; return true; }
+  const rec = {date:`${TODAY} ${now()}`, at:Date.now(), driver:S.me, vehicle:f.veh, meter:f.meter};
+  S.returns.unshift(rec); if (CL()) Cloud.addRecord('returns', rec);
+  S.d.screen = null; S.d.form = {}; toast('帰庫を報告しました。おつかれさまでした'); return true;
 }
 /* ---------- 日常点検（日常点検記録表と同じ21項目） ----------
    ○＝良好　×＝異常あり　▲＝異常があったが整備した。※（opt）は毎日でなくてよい項目：DC_CYCLE ヶ月に1回。
@@ -976,6 +1031,7 @@ function dcSave(){
 const dcDetail = r => `<div class="dcd">${DC.map(g => `<div><b>${g.no}. ${esc(g.name)}</b>${g.items.map(it => { const v = r.items?.[it.k]; return `<span><i class="${v === '○' ? 'ok-t' : v === '×' ? 'bad-t' : ''}">${esc(v || '—')}</i>${it.opt ? '※' : ''}${esc(it.label)}${r.notes?.[it.k] ? `<em>${esc(r.notes[it.k])}</em>` : ''}</span>`; }).join('')}</div>`).join('')}</div>`;
 function dRecords(){
   const mine = [...S.dailychecks.filter(r=>r.driver===S.me).map(r=>({t:r.date, a:'日常点検', b:`${r.vehicle}・${r.result}`})),
+                ...S.returns.filter(r=>r.driver===S.me).sort(byNew).map(r=>({t:r.date, a:'帰庫報告', b:`${r.vehicle}・${Number(r.meter).toLocaleString()} km`})),
                 ...S.fuels.filter(r=>r.driver===S.me).map(r=>({t:r.date, a:'給油', b:`${r.liters}L・${(Math.round((r.meter-r.prev)/r.liters*100)/100).toFixed(2)} km/L`})),
                 ...S.reports.filter(r=>r.driver===S.me).map(r=>({t:r.date, a:r.type, b:r.place})),
                 ...S.maint.filter(r=>r.driver===S.me).map(r=>({t:r.date, a:maintName(r), b:maintNote(r) + (r.stamp?'・確認印あり':'')}))].sort((x,y)=>y.t.localeCompare(x.t)).slice(0,8);
@@ -984,6 +1040,7 @@ function dRecords(){
   <div class="tiles">
     ${canRollcall() ? `<button class="tile" data-act="rcnew">${I.check}<b>点呼をとる</b><span>運行管理者・補助者が記録</span></button>` : ''}
     <button class="tile" data-act="daily">${I.rec}<b>日常点検</b>${(r => r ? dcPill(r) : '<span class="pill p-warn">今日はまだ</span>')(S.dailychecks.find(r => r.driver === S.me && r.date.startsWith(TODAY)))}${(n => n ? `<span class="pill dcy">※点検時期 ${n}件</span>` : '')(dcDue(drv(S.me)?.vehicle).length)}</button>
+    <button class="tile" data-act="ret">${I.home}<b>帰庫報告</b>${(r => r ? `<span class="pill p-ok">報告済み ${esc(r.date.slice(11))}</span>` : '<span>帰ってきたらメーターを入れる</span>')(retToday())}</button>
     <button class="tile" data-act="form" data-kind="給油">${I.fuel}<b>給油</b><span>燃費は自動で計算</span></button>
     <button class="tile" data-act="form" data-kind="報告">${I.warn}<b>トラブル報告</b><span>現在地・写真つきで送る</span></button>
     <button class="tile" data-act="maint" ${due?'style="border-color:var(--bad)"':''}>${I.oil}<b>整備記録</b>${due ? `<span class="pill p-bad">期限が来ている ${due}件</span>` : '<span>オイル・バッテリー・グリス</span>'}</button>
@@ -1197,6 +1254,7 @@ function renderDriver(){
   else if (sc?.type === 'complete'){ title = '配達完了の報告'; body = dComplete(sc.key); back = true; }
   else if (sc?.type === 'form'){ title = {出庫:'出庫点呼',帰庫:'帰庫点呼',給油:'給油の記録',報告:'トラブル報告'}[sc.kind]; body = dForm(sc.kind); back = true; }
   else if (sc?.type === 'daily' && S.dc?.me === S.me){ title = '日常点検'; body = dDaily(); back = true; }
+  else if (sc?.type === 'ret'){ title = '帰庫報告'; body = dReturn(); back = true; }
   else if (sc?.type === 'maint'){ title = '整備記録'; body = dMaint(); back = true; }
   else if (sc?.type === 'stamp'){ title = '確認印'; body = dStamp(); back = true; }
   else if (sc?.type === 'rc'){ title = '点呼の記録'; body = rcForm() + `<div class="fixbar"><button class="btn primary block" data-act="rcsave">点呼を記録する</button></div>`; back = true; }
@@ -1577,14 +1635,17 @@ function sendChat(text){
 }
 app.addEventListener('input', e => {
   const el = e.target;
-  if (el.dataset.rf && S.rc){ S.rc[el.dataset.rf] = el.value; return; }
+  if (el.dataset.rf && S.rc){ const k = el.dataset.rf; S.rc[k] = el.value;
+    if (k === 'meter') S.rc.mTouched = true; if (k === 'vehicle') S.rc.mTouched = false;
+    if (k === 'meter' || k === 'vehicle' || k === 'when') rcSync(); return; }
   if (el.dataset.dcf && S.dc){ if (el.dataset.dcf !== 'vehicle'){ S.dc[el.dataset.dcf] = el.value; dcKeep(); } return; }
   if (el.dataset.af && S.a.add){ S.a.add[el.dataset.af] = el.value; }
   else if (el.dataset.lf && S.a.add){ S.a.add.lines[Number(el.dataset.i)][el.dataset.lf] = el.value; }
 });
 app.addEventListener('change', e => { const el = e.target;
   if (el.dataset.dcf === 'vehicle' && S.dc){ const f = S.dc, n = dcNew(el.value); S.dc = {...n, place:f.place || n.place, memo:f.memo}; S.dcMiss = false; dcKeep(); render(); return; }
-  if (el.dataset.rf && S.rc){ S.rc[el.dataset.rf] = el.value; if (el.dataset.rf === 'driver'){ S.rc.vehicle = drv(el.value)?.vehicle || ''; render(); } return; }
+  if (el.dataset.rf && S.rc){ S.rc[el.dataset.rf] = el.value; if (el.dataset.rf === 'driver'){ S.rc.vehicle = drv(el.value)?.vehicle || ''; rcPick(S.rc); render(); } return; }
+  if (el.id === 'f-veh' && S.d.screen?.type === 'ret'){ S.d.form.veh = el.value; S.d.form.warn = null; render(); return; }
   if (el.id === 'f-day' && S.d.screen?.type === 'mform'){   // 前の日付にしたら、今のメーターは入れない
     const f = S.d.form, cur = curMeter(drv(S.me).vehicle); f.day = el.value || TODAY;
     if (f.day !== TODAY && f.meter === cur) f.meter = null; else if (f.day === TODAY && !f.meter) f.meter = cur;
@@ -1599,8 +1660,8 @@ document.getElementById('me-wrap').addEventListener('click', e => {
   render(); window.scrollTo(0,0);
 });
 document.getElementById('me-wrap').addEventListener('change', e => { if (e.target.id === 'me'){ S.me = e.target.value; render(); } });
-// その車両のいちばん新しい帰庫点呼（出庫時メーターの自動入力に使う）
-function lastBack(vehicle){ return S.rollcalls.filter(r => r.kind === '帰庫' && r.vehicle === vehicle && r.meter).sort((a,b) => b.date.localeCompare(a.date))[0] || null; }
+// その車両のいちばん新しい帰庫のメーター（帰庫報告か帰庫点呼）。before より後のものは見ない。出庫時メーターの自動入力に使う
+function lastBack(vehicle, before){ return [...S.rollcalls.filter(r => r.kind === '帰庫' && r.vehicle === vehicle && r.meter), ...retLive(vehicle)].filter(r => !before || r.date <= before).sort((a,b) => b.date.localeCompare(a.date))[0] || null; }
 function goBack(){ const t = S.d.screen?.type; S.d.screen = t === 'complete' ? {type:'stop', key:S.d.screen.key} : t === 'mform' || t === 'mhist' ? {type:'maint'} : null; S.d.form = {}; }
 
 /* 左側から右へスワイプで戻る（iPhoneのホーム画面アプリでも効くように自前で処理） */
@@ -1672,6 +1733,8 @@ app.addEventListener('click', e => {
   else if (a === 'back'){ goBack(); }
   else if (a === 'form'){ S.d.form = b.dataset.kind==='報告' ? {type:'トラブル', photos:[]} : {health:'良好', check:'良好'}; if (b.dataset.kind === '出庫'){ const lb = lastBack(drv(S.me).vehicle); if (lb?.meter) S.d.form.meter = Number(lb.meter); } S.d.screen = {type:'form', kind:b.dataset.kind}; }
   else if (a === 'opt'){ S.d.form[b.dataset.name] = b.dataset.val; }
+  else if (a === 'ret'){ retOpen(); }
+  else if (a === 'retsave'){ if (!retSave()) return; }
   else if (a === 'daily'){ dcOpen(); S.dcMiss = false; S.d.screen = {type:'daily'}; }
   else if (a === 'dcmark'){ const f = S.dc, k = b.dataset.k; if (f.items[k] === b.dataset.v) delete f.items[k]; else f.items[k] = b.dataset.v; dcKeep(); }
   else if (a === 'dcall'){ dcFill(DC[Number(b.dataset.g) - 1], S.dc).forEach(it => { S.dc.items[it.k] = '○'; }); dcKeep(); }
@@ -1719,7 +1782,7 @@ app.addEventListener('click', e => {
   else if (a === 'rcopen'){ S.rc = S.rc || rcBlank(); S.a.rcOpen = true; }
   else if (a === 'rcclose'){ S.a.rcOpen = false; }
   else if (a === 'rcreset'){ S.rc = rcBlank(); }
-  else if (a === 'rcopt'){ S.rc[b.dataset.name] = b.dataset.val; }
+  else if (a === 'rcopt'){ const k = b.dataset.name, ch = S.rc[k] !== b.dataset.val; S.rc[k] = b.dataset.val; if (k === 'kind' && ch) rcPick(S.rc); }
   else if (a === 'rcsave'){ if (!saveRollcall()) return; if (S.view === 'admin') S.a.rcOpen = false; else S.d.screen = null; }
   else if (a === 'mspan'){ S.a.maintSpan = b.dataset.s; }
   else if (a === 'addline'){ S.a.add.lines.push({product:'', len:'', qty:'', kg:''}); }

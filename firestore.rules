@@ -61,6 +61,9 @@ service cloud.firestore {
     match /reports/{id}   { allow read: if isAdmin() || isDriver(); allow create: if addOwn(); allow update, delete: if isAdmin(); }
     match /maint/{id}     { allow read: if isAdmin() || isDriver(); allow create: if addOwn(); allow update: if isAdmin() || stampOnly(['整備管理者', '整備管理補助者']); allow delete: if isAdmin(); }
 
+    // 帰庫報告（帰庫時のメーター）：ドライバーは自分の分を足すだけ
+    match /returns/{id}   { allow read: if isAdmin() || isDriver(); allow create: if addOwn(); allow update, delete: if isAdmin(); }
+
     // 日常点検：印は2つ（stampOp＝運行管理者、stamp＝整備管理者）
     match /dailychecks/{id} { allow read: if isAdmin() || isDriver(); allow create: if addOwn(); allow update: if isAdmin() || stampField(['運行管理者', '運行管理補助者'], 'stampOp') || stampOnly(['整備管理者', '整備管理補助者']); allow delete: if isAdmin(); }
 

@@ -2,7 +2,7 @@
    ・ログイン（メール＋パスワード）。members/{メール} に登録された人だけ使える
    ・担当（役割）：admin＝管理者 / driver＝ドライバー / shipper＝荷主の事務（配送ボードを見る・配送を手で追加・連絡チャット・CSV取り込み）
    ・共有するもの：配送データ（items）、積み込みの照合（loads）、メンバー（members）、
-     点呼（rollcalls）・アルコール検知器の写真（photos）・給油（fuels）・報告（reports）・整備記録（maint）・日常点検（dailychecks）・連絡チャット（chat）
+     点呼（rollcalls）・アルコール検知器の写真（photos）・給油（fuels）・報告（reports）・整備記録（maint）・日常点検（dailychecks）・帰庫報告（returns）・連絡チャット（chat）
    ・どの記録も3年より古いものは消す（管理者がログインした時に1日1回） */
 (function () {
 'use strict';
@@ -103,7 +103,7 @@ async function login() {
 function enter() {
   const S = A.S;
   S.real = null; S.items = []; S.loads = {}; S.drivers = []; S.staff = []; S.vehicles = [];
-  S.rollcalls = []; S.fuels = []; S.reports = []; S.maint = []; S.dailychecks = []; S.dc = null; S.chat = []; S.lastRead = {}; chatReady = false;
+  S.rollcalls = []; S.fuels = []; S.reports = []; S.maint = []; S.dailychecks = []; S.returns = []; S.dc = null; S.rc = null; S.chat = []; S.lastRead = {}; chatReady = false;
   if (S.d) { S.d.screen = null; S.d.form = {}; S.d.tab = 'home'; }   // 前の人の画面を引き継がない
   try { S.loadStats = JSON.parse(localStorage.getItem('mu.loadstats') || '{}'); } catch (e) { S.loadStats = {}; }
   S.view = C.role === 'driver' ? 'driver' : 'admin';
@@ -161,6 +161,7 @@ function enter() {
     rec('fuels', db.collection('fuels').where('date', '>=', daysAgo(REC_DAYS)));
     rec('reports', db.collection('reports').where('date', '>=', daysAgo(REC_DAYS)));
     rec('dailychecks', db.collection('dailychecks').where('date', '>=', daysAgo(REC_DAYS)));
+    rec('returns', db.collection('returns').where('date', '>=', daysAgo(REC_DAYS)));
     rec('maint', db.collection('maint'), () => A.pruneMaint());
   }
   // 連絡チャット（荷主の事務も入る）
@@ -313,7 +314,7 @@ async function prune() {
   if (localStorage.getItem(key) === today) return;
   const cut = monthsAgo(KEEP_MONTHS);
   try {
-    for (const coll of ['items', 'loads', 'rollcalls', 'photos', 'fuels', 'reports', 'maint', 'dailychecks', 'chat']) {
+    for (const coll of ['items', 'loads', 'rollcalls', 'photos', 'fuels', 'reports', 'maint', 'dailychecks', 'returns', 'chat']) {
       for (let i = 0; i < 40; i++) {
         const qs = await db.collection(coll).where('date', '<', cut).limit(400).get();
         if (qs.empty) break;
