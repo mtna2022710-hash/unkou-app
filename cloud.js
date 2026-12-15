@@ -2,7 +2,7 @@
    ・ログイン（メール＋パスワード）。members/{メール} に登録された人だけ使える
    ・担当（役割）：admin＝管理者 / driver＝ドライバー / shipper＝荷主の事務（配送ボードを見る・配送を手で追加・連絡チャット・CSV取り込み）
    ・共有するもの：配送データ（items）、積み込みの照合（loads）、メンバー（members）、
-     点呼（rollcalls）・アルコール検知器の写真（photos）・給油（fuels）・報告（reports）・点検整備（maint）・連絡チャット（chat）
+     点呼（rollcalls）・アルコール検知器の写真（photos）・給油（fuels）・報告（reports）・点検整備（maint）・日常点検（dailychecks）・連絡チャット（chat）
    ・どの記録も1年6ヶ月より古いものは消す（管理者がログインした時に1日1回） */
 (function () {
 'use strict';
@@ -103,7 +103,7 @@ async function login() {
 function enter() {
   const S = A.S;
   S.real = null; S.items = []; S.loads = {}; S.drivers = []; S.staff = []; S.vehicles = [];
-  S.rollcalls = []; S.fuels = []; S.reports = []; S.maint = []; S.chat = []; S.lastRead = {}; chatReady = false;
+  S.rollcalls = []; S.fuels = []; S.reports = []; S.maint = []; S.dailychecks = []; S.dc = null; S.chat = []; S.lastRead = {}; chatReady = false;
   if (S.d) { S.d.screen = null; S.d.form = {}; S.d.tab = 'home'; }   // 前の人の画面を引き継がない
   try { S.loadStats = JSON.parse(localStorage.getItem('mu.loadstats') || '{}'); } catch (e) { S.loadStats = {}; }
   S.view = C.role === 'driver' ? 'driver' : 'admin';
@@ -160,6 +160,7 @@ function enter() {
     rec('rollcalls', db.collection('rollcalls').where('date', '>=', daysAgo(REC_DAYS)));
     rec('fuels', db.collection('fuels').where('date', '>=', daysAgo(REC_DAYS)));
     rec('reports', db.collection('reports').where('date', '>=', daysAgo(REC_DAYS)));
+    rec('dailychecks', db.collection('dailychecks').where('date', '>=', daysAgo(REC_DAYS)));
     rec('maint', db.collection('maint'), () => A.pruneMaint());
   }
   // 連絡チャット（荷主の事務も入る）
@@ -204,12 +205,12 @@ C.newId = () => 'M-' + Date.now().toString(36) + Math.random().toString(36).slic
 C.addRecord = (coll, rec) => { if (!C.on) return; db.collection(coll).add({ ...rec, upd: ts() }).catch(e => A.toast('記録を保存できませんでした：' + errText(e))); };
 
 // 確認印を押す（st＝印の中身）／取り消す（st＝null）。何件でもまとめて
-C.stamp = (coll, ids, st) => {
+C.stamp = (coll, ids, st, field = 'stamp') => {
   if (!C.on) return;
   const val = st || firebase.firestore.FieldValue.delete();
   for (let i = 0; i < ids.length; i += 450) {
     const b = db.batch();
-    ids.slice(i, i + 450).forEach(id => b.update(db.collection(coll).doc(id), { stamp: val }));
+    ids.slice(i, i + 450).forEach(id => b.update(db.collection(coll).doc(id), { [field]: val }));
     b.commit().catch(e => A.toast('確認印を保存できませんでした：' + errText(e)));
   }
 };
@@ -312,7 +313,7 @@ async function prune() {
   if (localStorage.getItem(key) === today) return;
   const cut = monthsAgo(KEEP_MONTHS);
   try {
-    for (const coll of ['items', 'loads', 'rollcalls', 'photos', 'fuels', 'reports', 'maint', 'chat']) {
+    for (const coll of ['items', 'loads', 'rollcalls', 'photos', 'fuels', 'reports', 'maint', 'dailychecks', 'chat']) {
       for (let i = 0; i < 40; i++) {
         const qs = await db.collection(coll).where('date', '<', cut).limit(400).get();
         if (qs.empty) break;

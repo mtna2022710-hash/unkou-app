@@ -18,12 +18,13 @@ service cloud.firestore {
     // 役職（運行管理者・運行管理補助者・整備管理者・整備管理補助者）。役割とは別
     function hasPost(ps) { return isMember() && get(/databases/$(database)/documents/members/$(email())).data.get('posts', []).hasAny(ps); }
     // 確認印：印（stamp）だけを変える。押すのは自分の名前で・まだ印がない・自分以外の記録だけ。取り消せるのは自分の印だけ
-    function stampOnly(ps) {
+    function stampOnly(ps) { return stampField(ps, 'stamp'); }
+    function stampField(ps, f) {
       return hasPost(ps)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stamp'])
-        && (('stamp' in request.resource.data)
-              ? (request.resource.data.stamp.by == email() && !('stamp' in resource.data) && resource.data.driver != email())
-              : resource.data.stamp.by == email());
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([f])
+        && ((f in request.resource.data)
+              ? (request.resource.data[f].by == email() && !(f in resource.data) && resource.data.driver != email())
+              : resource.data[f].by == email());
     }
 
     match /members/{id} {
@@ -59,6 +60,9 @@ service cloud.firestore {
     match /fuels/{id}     { allow read: if isAdmin() || isDriver(); allow create: if addOwn(); allow update, delete: if isAdmin(); }
     match /reports/{id}   { allow read: if isAdmin() || isDriver(); allow create: if addOwn(); allow update, delete: if isAdmin(); }
     match /maint/{id}     { allow read: if isAdmin() || isDriver(); allow create: if addOwn(); allow update: if isAdmin() || stampOnly(['整備管理者', '整備管理補助者']); allow delete: if isAdmin(); }
+
+    // 日常点検：印は2つ（stampOp＝運行管理者、stamp＝整備管理者）
+    match /dailychecks/{id} { allow read: if isAdmin() || isDriver(); allow create: if addOwn(); allow update: if isAdmin() || stampField(['運行管理者', '運行管理補助者'], 'stampOp') || stampOnly(['整備管理者', '整備管理補助者']); allow delete: if isAdmin(); }
 
     // アルコール検知器の写真：見られるのは管理者・運行管理者（補助者）と撮った本人だけ。1枚1MB未満
     match /photos/{id} {

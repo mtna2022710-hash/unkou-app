@@ -141,6 +141,28 @@ label.f small{font-weight:400;color:var(--muted)}
 textarea.inp{min-height:96px;font-size:15px}
 .opt{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .opt.three{grid-template-columns:repeat(3,1fr)}
+.dckey{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--muted)}
+.dcg{display:flex;flex-direction:column;gap:0;padding:12px 14px 4px}
+.dch{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:34px;padding-bottom:6px}
+.dcrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.dcl{font-size:15px;line-height:1.4;overflow-wrap:anywhere}
+.dcrow.miss .dcl{color:var(--bad);font-weight:700}
+.dcm{display:flex;gap:6px}
+.dcm button{width:44px;height:44px;padding:0;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--muted);font-size:18px;font-weight:700}
+.dcm button[data-v="なし"]{font-size:12px}
+.dcm button[aria-pressed="true"]{border-width:2px;border-color:var(--ok);background:var(--ok-soft);color:var(--ok)}
+.dcm button[data-v="×"][aria-pressed="true"]{border-color:var(--bad);background:var(--bad-soft);color:var(--bad)}
+.dcm button[data-v="▲"][aria-pressed="true"]{border-color:var(--warn);background:var(--warn-soft);color:var(--warn)}
+.dcm button[data-v="なし"][aria-pressed="true"]{border-color:var(--muted);background:var(--bg);color:var(--ink)}
+.dcrow.eq{grid-template-columns:1fr}
+.dcrow.eq .dcm{justify-content:flex-end}
+.dcnote{grid-column:1/-1}
+.dcbad{display:block;font-size:13px;color:var(--ink)}
+.dcd{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px 20px;padding:6px 0}
+.dcd div{display:flex;flex-direction:column;gap:3px}
+.dcd span{display:block;padding-left:2.4em;text-indent:-2.4em}
+.dcd i{display:inline-block;width:2.4em;text-indent:0;font-style:normal;font-weight:700}
+.dcd em{display:block;text-indent:0;font-style:normal;color:var(--muted)}
 .rcform{display:flex;flex-direction:column;gap:16px}
 .opt button{border:1px solid var(--line);background:var(--surface);border-radius:10px;padding:12px 6px;font-weight:700}
 .opt button[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
@@ -360,7 +382,7 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script src="maps-config.js?v=2"></script>
 <script src="firebase-config.js?v=1"></script>
-<script src="cloud.js?v=9"></script>
+<script src="cloud.js?v=10"></script>
 <script>
 (() => {
 // 試作のダミーデータは 11/25 の想定。本物のCSVを取り込んだら、本当の今日の日付で動く（useRealDates）
@@ -401,7 +423,7 @@ const S = {
   ],
   staff:[{name:'前田 管理', role:'管理者'},{name:'本部 担当', role:'管理者'}],
   vehicles:[{no:'1155', meter:216480, oil:'2026-08-27'},{no:'1162', meter:143902, oil:'2026-10-02'},{no:'1170', meter:98211, oil:'2026-06-18'}],
-  items:[], rollcalls:[], fuels:[], reports:[], maint:[],
+  items:[], rollcalls:[], fuels:[], reports:[], maint:[], dailychecks:[],
   chatDraft:'', demoIn:0,
   lastRead:{d1:3, d2:5, d3:4, admin:5},
   chat:[
@@ -751,9 +773,12 @@ function dComplete(key){
   <div class="fixbar"><button id="do-complete" class="btn ok block" data-act="docomplete" data-key="${esc(key)}">${I.check}完了にする</button></div>`;
 }
 /* ---------- 確認印（運行管理者・整備管理者などの役職がある人だけ押せる） ----------
-   点呼 → 運行管理者・運行管理補助者 / 点検・整備 → 整備管理者・整備管理補助者 */
+   点呼 → 運行管理者・運行管理補助者 / 点検・整備 → 整備管理者・整備管理補助者
+   日常点検は印が2つ：dcOp＝運行管理者の印（stampOp）、dcMt＝整備管理者の印（stamp） */
 const POSTS = ['運行管理者','運行管理補助者','整備管理者','整備管理補助者'];
-const STAMP_BY = {rollcalls:['運行管理者','運行管理補助者'], maint:['整備管理者','整備管理補助者']};
+const STAMP_BY = {rollcalls:['運行管理者','運行管理補助者'], maint:['整備管理者','整備管理補助者'], dcOp:['運行管理者','運行管理補助者'], dcMt:['整備管理者','整備管理補助者']};
+const stColl = k => k === 'dcOp' || k === 'dcMt' ? 'dailychecks' : k;   // 印の種類 → 記録の置き場所
+const stField = k => k === 'dcOp' ? 'stampOp' : 'stamp';                 // 印の種類 → 印を入れる欄
 const myPosts = () => CL() ? (Cloud.posts || []) : [];
 const canStamp = coll => myPosts().some(p => STAMP_BY[coll].includes(p));
 const stampPost = coll => POSTS.find(p => myPosts().includes(p) && STAMP_BY[coll].includes(p));
@@ -762,20 +787,21 @@ function seal(st){
   return `<span class="seal" role="img" aria-label="${esc(st.post)} ${esc(st.name)}の確認印"><span class="seal-in" style="font-size:${fs}px">${esc(n)}</span></span>`;
 }
 function stampCell(coll, r){
-  if (r.stamp) return `<span class="stampc">${seal(r.stamp)}<span class="k">${esc(r.stamp.post)}<br>${esc(String(r.stamp.at || '').slice(5).replace('-','/'))}${CL() && r.stamp.by === Cloud.email ? ` <button class="mini-link" data-act="unstamp" data-coll="${coll}" data-id="${esc(r.id)}">取消</button>` : ''}</span></span>`;
+  const st = r[stField(coll)];
+  if (st) return `<span class="stampc">${seal(st)}<span class="k">${esc(st.post)}<br>${esc(String(st.at || '').slice(5).replace('-','/'))}${CL() && st.by === Cloud.email ? ` <button class="mini-link" data-act="unstamp" data-coll="${coll}" data-id="${esc(r.id)}">取消</button>` : ''}</span></span>`;
   if (canStamp(coll) && r.id && r.driver !== Cloud.email) return `<button class="mini stampbtn" data-act="stamp" data-coll="${coll}" data-id="${esc(r.id)}">印を押す</button>`;
   return `<span class="k">${CL() && canStamp(coll) && r.driver === Cloud.email ? '未確認（自分の記録はほかの人が押す）' : '未確認'}</span>`;
 }
 // まだ印のない記録（この画面に読み込んでいる分）
-const unstamped = coll => (S[coll] || []).filter(r => !r.stamp && r.id && (coll !== 'maint' || r.date.slice(0,10) >= KEEP_FROM));
+const unstamped = coll => (S[stColl(coll)] || []).filter(r => !r[stField(coll)] && r.id && (coll !== 'maint' || r.date.slice(0,10) >= KEEP_FROM));
 const stampable = coll => unstamped(coll).filter(r => !CL() || r.driver !== Cloud.email);   // 自分の記録には押せない
 function doStamp(coll, ids, on){
   if (!CL() || !canStamp(coll)) return;
   const st = on ? {by:Cloud.email, name:Cloud.name, post:stampPost(coll), at:`${TODAY} ${now()}`} : null;
-  const rs = ids.map(id => S[coll].find(r => r.id === id)).filter(r => r && (on ? !r.stamp && r.driver !== Cloud.email : r.stamp?.by === Cloud.email));
+  const fd = stField(coll), rs = ids.map(id => S[stColl(coll)].find(r => r.id === id)).filter(r => r && (on ? !r[fd] && r.driver !== Cloud.email : r[fd]?.by === Cloud.email));
   if (!rs.length) return;
-  rs.forEach(r => { r.stamp = st; });
-  Cloud.stamp(coll, rs.map(r => r.id), st);
+  rs.forEach(r => { r[fd] = st; });
+  Cloud.stamp(stColl(coll), rs.map(r => r.id), st, fd);
   toast(on ? `確認印を押しました（${rs.length}件）` : '確認印を取り消しました');
 }
 function dStamp(){
@@ -784,9 +810,10 @@ function dStamp(){
     return `<div class="section-t">${title}　未確認 ${list.length}件</div>
     ${list.length > 1 ? `<button class="btn block" data-act="stampall" data-coll="${coll}" data-ids="${esc(list.map(r => r.id).join(','))}" style="border-color:#C8302A;color:#C8302A">${list.length}件すべてに確認印を押す</button>` : ''}
     <div class="card" style="padding:4px 14px">${list.map(r => `<div class="log"><span>${row(r)}</span><span>${stampCell(coll, r)}</span></div>`).join('') || '<div class="log">未確認の記録はありません</div>'}</div>
-    ${(done => done.length ? `<div class="section-t">${title}　自分が押した印（2日以内）</div><div class="card" style="padding:4px 14px">${done.map(r => `<div class="log"><span>${row(r)}</span><span>${stampCell(coll, r)}</span></div>`).join('')}</div>` : '')((S[coll] || []).filter(r => r.stamp?.by === Cloud.email && String(r.stamp.at) >= (d => (d.setDate(d.getDate() - 1), localDate(d)))(new Date(TODAY + 'T00:00:00'))))}`; };
+    ${(done => done.length ? `<div class="section-t">${title}　自分が押した印（2日以内）</div><div class="card" style="padding:4px 14px">${done.map(r => `<div class="log"><span>${row(r)}</span><span>${stampCell(coll, r)}</span></div>`).join('')}</div>` : '')((S[stColl(coll)] || []).filter(r => r[stField(coll)]?.by === Cloud.email && String(r[stField(coll)].at) >= (d => (d.setDate(d.getDate() - 1), localDate(d)))(new Date(TODAY + 'T00:00:00'))))}`; };
   return `<div class="k">印には「${esc(Cloud.name)}」（従業員の登録の氏名）が入ります。押した印は、自分の分だけ取り消せます。自分の記録には押せません（ほかの管理者が押します）。</div>
   ${sec('rollcalls', '点呼', r => `<b>${esc(r.date.slice(5).replace('-','/'))} ${name(r.driver)}</b> ${r.kind === '出庫' ? '<span class="pill p-info">出庫</span>' : '<span class="pill p-bad">帰庫</span>'}<br><span class="k">${esc(r.vehicle)}・体調 ${esc(r.health)}${r.kind === '出庫' ? `・点検 ${esc(r.check || '—')}` : ''}${r.meter ? `・${Number(r.meter).toLocaleString()}km` : ''}</span>${r.photoId ? `<br><button class="mini" data-cact="photo" data-id="${esc(r.photoId)}">アルコールの写真を見る</button>` : ''}`)}
+  ${['dcOp','dcMt'].map(k => sec(k, k === 'dcOp' ? '日常点検（運行管理者の印）' : '日常点検（整備管理者の印）', r => `<b>${esc(r.date.slice(5).replace('-','/'))} ${name(r.driver)}</b> ${dcPill(r)}<br><span class="k">${esc(r.vehicle)}</span>${dcBad(r)}`)).join('')}
   ${sec('maint', '点検・整備', r => `<b>${esc(r.date.slice(0,10).replace(/-/g,'/'))} ${name(r.driver)}</b><br><span class="k">${esc(r.vehicle)}・${esc(maintName(r))}・${esc(maintNote(r))}</span>`)}`;
 }
 /* ---------- 点呼の記録（運行管理者・運行管理補助者がとる） ----------
@@ -814,7 +841,7 @@ function rcForm(){
       <div class="f">アルコール検知器 <span class="req">必須</span>${opt('alcUsed',['使用','未使用'])}</div>
       <div class="f">酒気帯び <span class="req">必須</span>${opt('drunk',['なし','あり'])}</div>
       <div class="f">疾病・疲労・睡眠不足など <span class="req">必須</span>${opt('health',['良好','不調あり'])}</div>
-      ${f.kind === '出庫' ? `<div class="f">日常点検 <span class="req">必須</span>${opt('check',['良好','要整備'])}</div>` : ''}
+      ${f.kind === '出庫' ? `<div class="f">日常点検 <span class="req">必須</span>${f.driver ? (r => `<small>${r ? `今日の記録 ${esc(r.date.slice(11))}：${esc(r.result)}` : '今日の日常点検の記録はまだありません'}</small>`)(dcToday(f.vehicle, f.driver)) : ''}${opt('check',['良好','要整備'])}</div>` : ''}
     </div>
     ${f.drunk === 'あり' ? `<div class="alert">${I.warn}<div>酒気帯びありの場合は乗務させないでください。</div></div>` : ''}
     <div class="fgrid">
@@ -843,18 +870,101 @@ function saveRollcall(){
   toast(`${drv(f.driver)?.name ?? ''}さんの${f.kind}点呼を記録しました${f.drunk === 'あり' ? '（酒気帯びあり）' : ''}`);
   S.rc = null; return true;
 }
+/* ---------- 日常点検（日常点検記録表と同じ21項目） ----------
+   ○＝良好　×＝異常あり　▲＝異常があったが整備した。※（opt）は走行距離や運行時の状態から見て適切な時期だけでよいので、空のままでも記録できる
+   eq＝車によって付いていない装置。「なし」を選べて、次の点検では同じ車両の「なし」を最初から入れておく */
+const DC = [
+  ['ブレーキ', [['b1','踏みしろ、きき'], ['b2','液量',{eq:1}], ['b3','空気圧力の上り具合',{eq:1}], ['b4','バルブからの排気音',{eq:1}], ['b5','レバーの引きしろ'], ['b6','チャンバのロッドのストローク・ドラムとライニングとのすき間',{opt:1}]]],
+  ['タイヤ', [['t1','空気圧'], ['t2','亀裂・損傷・異常磨耗'], ['t3','溝の深さ',{opt:1}], ['t4','ホイールナット・ボルトの取付状態等']]],
+  ['バッテリ', [['y1','液量',{opt:1}]]],
+  ['原動機', [['e1','冷却水の量',{opt:1}], ['e2','ファン・ベルトの張り具合、損傷',{opt:1}], ['e3','エンジン・オイルの量',{opt:1}], ['e4','かかり具合、異音',{opt:1}], ['e5','低速、加速の状態',{opt:1}]]],
+  ['燈火装置及び方向指示器', [['l1','点灯・点滅具合、汚れ及び損傷']]],
+  ['ウィンド・ウォッシャ及びワイパー', [['w1','液量、噴射状態',{opt:1}], ['w2','ワイパー払拭状態',{opt:1}]]],
+  ['エア・タンク', [['a1','エア・タンクに凝水がない',{eq:1}]]],
+  ['運行において異常が認められた箇所', [['x1','当該箇所に異常がない']]],
+].map(([name, items], i) => ({no:i+1, name, items:items.map(([k, label, o]) => ({k, label, opt:!!o?.opt, eq:!!o?.eq}))}));
+const DC_ITEMS = DC.flatMap(g => g.items.map(it => ({...it, g:g.name})));
+const DC_NAME = {'○':'良好', '×':'異常あり', '▲':'異常があったが整備した', 'なし':'この装置は付いていない'};
+const dcLast = no => S.dailychecks.filter(r => r.vehicle === no).sort((a,b) => b.date.localeCompare(a.date))[0] || null;
+const dcToday = (no, id) => S.dailychecks.find(r => r.vehicle === no && r.driver === id && r.date.startsWith(TODAY)) || null;
+const dcPill = r => r.result === '異常あり' ? '<span class="pill p-bad">× 異常あり</span>' : r.result === '整備済み' ? '<span class="pill p-warn">▲ 整備済み</span>' : '<span class="pill p-ok">○ 良好</span>';
+const dcBad = r => DC_ITEMS.filter(it => ['×','▲'].includes(r.items?.[it.k])).map(it => `<span class="dcbad">${r.items[it.k]} ${esc(it.g)}：${esc(it.label)}${r.notes?.[it.k] ? `（${esc(r.notes[it.k])}）` : ''}</span>`).join('');
+// 入力の途中は端末に残す（点検中に画面が消えても続きからできるように）。その日・その人の分だけ
+const dcKey = () => `mu.dc.${S.me}`;
+function dcKeep(){ try { localStorage.setItem(dcKey(), JSON.stringify(S.dc)); } catch(e){} }
+function dcNew(no){
+  const last = dcLast(no), items = {};
+  DC_ITEMS.forEach(it => { if (it.eq && last?.items?.[it.k] === 'なし') items[it.k] = 'なし'; });
+  const place = last?.place || S.dailychecks.find(r => r.driver === S.me)?.place || '';
+  return {day:TODAY, me:S.me, vehicle:no, place, items, notes:{}, memo:''};
+}
+function dcOpen(){
+  let f = null; try { f = JSON.parse(localStorage.getItem(dcKey()) || 'null'); } catch(e){}
+  S.dc = f && f.day === TODAY && f.me === S.me && f.items ? f : dcNew(drv(S.me)?.vehicle || '');
+}
+// 「残りを○」で入れてよい項目。車によって付いていない装置は、前回その車両で点検していたときだけ
+const dcFill = (g, f) => g.items.filter(it => !f.items[it.k] && (!it.eq || ['○','×','▲'].includes(dcLast(f.vehicle)?.items?.[it.k])));
+const dcLeft = f => DC_ITEMS.filter(it => !it.opt && !f.items[it.k]);
+const dcLog = r => `<div class="log"><span><b>${esc(r.vehicle)}</b> ${dcPill(r)}${dcBad(r)}${r.memo ? `<br><span class="k">${esc(r.memo)}</span>` : ''}</span><span class="k" style="text-align:right">${esc(r.date.slice(5).replace('-','/'))}</span></div>`;
+function dDaily(){
+  const f = S.dc, left = dcLeft(f), done = f.vehicle ? dcToday(f.vehicle, S.me) : null, last = dcLast(f.vehicle);
+  const nos = [...new Set([drv(S.me)?.vehicle, f.vehicle, ...S.vehicles.map(v => v.no)].filter(Boolean))];
+  const bad = DC_ITEMS.some(it => f.items[it.k] === '×'), was = last ? DC_ITEMS.filter(it => last.items?.[it.k] === '×') : [];
+  const mine = S.dailychecks.filter(r => r.driver === S.me).slice(0, 5);
+  const row = it => { const v = f.items[it.k] || '', marks = it.eq ? ['なし','○','×','▲'] : ['○','×','▲']; return `
+    <div class="dcrow ${it.eq ? 'eq' : ''} ${S.dcMiss && !it.opt && !v ? 'miss' : ''}" id="dc-${it.k}">
+      <span class="dcl" id="dcl-${it.k}">${it.opt ? '<span class="k">※</span>' : ''}${esc(it.label)}</span>
+      <span class="dcm" role="group" aria-labelledby="dcl-${it.k}">${marks.map(m => `<button type="button" data-act="dcmark" data-k="${it.k}" data-v="${m}" aria-pressed="${v === m}" aria-label="${DC_NAME[m]}">${m}</button>`).join('')}</span>
+      ${v === '×' || v === '▲' ? `<input class="inp dcnote" data-dcn="${it.k}" value="${esc(f.notes[it.k] || '')}" placeholder="${v === '×' ? 'どんな異常か（必須）' : 'どう直したか（必須）'}" aria-label="${esc(it.label)}の${v === '×' ? '異常の内容' : '整備の内容'}">` : ''}
+    </div>`; };
+  return `
+  ${done ? `<div class="card row between"><span><b>今日の点検は記録済み</b><br><span class="k">${esc(done.date.slice(11))}・${esc(done.vehicle)}</span></span>${dcPill(done)}</div>` : ''}
+  <div class="card stack" style="gap:12px">
+    <label class="f">車両<select class="inp" data-dcf="vehicle">${nos.length ? '' : '<option value="">車両が登録されていません</option>'}${nos.map(n => `<option value="${esc(n)}" ${n === f.vehicle ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
+    <label class="f">点検場所<input class="inp" data-dcf="place" value="${esc(f.place)}" placeholder="例 本社車庫"></label>
+  </div>
+  <div class="dckey"><span><b class="ok-t">○</b> 良好</span><span><b class="bad-t">×</b> 異常あり</span><span><b style="color:var(--warn)">▲</b> 異常があったが整備した</span><span><b>なし</b> その装置が付いていない車</span><span>※ は必要な時期だけでOK（空のままで可）</span></div>
+  ${DC.map(g => { return `<section class="card dcg" aria-label="${esc(g.name)}">
+    <div class="dch"><b>${g.no}. ${esc(g.name)}</b>${g.items.length > 1 && dcFill(g, f).length ? `<button type="button" class="mini" data-act="dcall" data-g="${g.no}">残りを○</button>` : ''}</div>
+    ${g.no === 8 && was.length ? `<div class="k">前回（${esc(last.date.slice(5,10).replace('-','/'))}）×だった所：${was.map(it => esc(`${it.g}の${it.label}`)).join('、')}</div>` : ''}
+    ${g.items.map(row).join('')}</section>`; }).join('')}
+  ${bad ? `<div class="alert" role="status">${I.warn}<div>×があります。運行する前に、整備管理者に連絡して、走ってよいか確認してください。</div></div>` : ''}
+  <label class="f">メモ（任意）<input class="inp" data-dcf="memo" value="${esc(f.memo)}"></label>
+  ${mine.length ? `<div class="section-t">最近の日常点検</div><div class="card" style="padding:4px 14px">${mine.map(dcLog).join('')}</div>` : ''}
+  <div class="fixbar"><button class="btn primary block" data-act="dcsave">${left.length ? `点検を記録する（あと${left.length}項目）` : '点検を記録する'}</button></div>`;
+}
+function dcSave(){
+  const f = S.dc, left = dcLeft(f);
+  const jump = k => requestAnimationFrame(() => document.getElementById('dc-' + k)?.scrollIntoView({block:'center'}));
+  if (!f.vehicle){ toast('車両を選んでください'); return false; }
+  if (left.length){ S.dcMiss = true; toast(`まだ付けていない項目が${left.length}つあります`); jump(left[0].k); return false; }
+  const no = DC_ITEMS.find(it => ['×','▲'].includes(f.items[it.k]) && !(f.notes[it.k] || '').trim());
+  if (no){ toast(`「${no.label}」の内容を書いてください`); jump(no.k); return false; }
+  const vs = Object.values(f.items), notes = {};
+  DC_ITEMS.forEach(it => { if (['×','▲'].includes(f.items[it.k])) notes[it.k] = f.notes[it.k].trim(); });
+  const rec = {date:`${TODAY} ${now()}`, driver:S.me, vehicle:f.vehicle, place:f.place.trim(), items:{...f.items}, notes, memo:f.memo.trim(), result: vs.includes('×') ? '異常あり' : vs.includes('▲') ? '整備済み' : '良好'};
+  S.dailychecks.unshift(rec); if (CL()) Cloud.addRecord('dailychecks', rec);
+  try { localStorage.removeItem(dcKey()); } catch(e){}
+  S.dc = null; S.dcMiss = false;
+  toast(rec.result === '異常あり' ? '記録しました。×があるので、整備管理者に連絡してください' : '日常点検を記録しました');
+  return true;
+}
+// 管理画面：1件分の全項目（紙の記録表と同じ順）
+const dcDetail = r => `<div class="dcd">${DC.map(g => `<div><b>${g.no}. ${esc(g.name)}</b>${g.items.map(it => { const v = r.items?.[it.k]; return `<span><i class="${v === '○' ? 'ok-t' : v === '×' ? 'bad-t' : ''}">${esc(v || '—')}</i>${it.opt ? '※' : ''}${esc(it.label)}${r.notes?.[it.k] ? `<em>${esc(r.notes[it.k])}</em>` : ''}</span>`; }).join('')}</div>`).join('')}</div>`;
 function dRecords(){
-  const mine = [...S.fuels.filter(r=>r.driver===S.me).map(r=>({t:r.date, a:'給油', b:`${r.liters}L・${(Math.round((r.meter-r.prev)/r.liters*100)/100).toFixed(2)} km/L`})),
+  const mine = [...S.dailychecks.filter(r=>r.driver===S.me).map(r=>({t:r.date, a:'日常点検', b:`${r.vehicle}・${r.result}`})),
+                ...S.fuels.filter(r=>r.driver===S.me).map(r=>({t:r.date, a:'給油', b:`${r.liters}L・${(Math.round((r.meter-r.prev)/r.liters*100)/100).toFixed(2)} km/L`})),
                 ...S.reports.filter(r=>r.driver===S.me).map(r=>({t:r.date, a:r.type, b:r.place})),
                 ...S.maint.filter(r=>r.driver===S.me).map(r=>({t:r.date, a:maintName(r), b:maintNote(r) + (r.stamp?'・確認印あり':'')}))].sort((x,y)=>y.t.localeCompare(x.t)).slice(0,8);
   const due = maintDue(drv(S.me).vehicle).length;
   return `
   <div class="tiles">
     ${canRollcall() ? `<button class="tile" data-act="rcnew">${I.check}<b>点呼をとる</b><span>運行管理者・補助者が記録</span></button>` : ''}
+    <button class="tile" data-act="daily">${I.rec}<b>日常点検</b>${(r => r ? dcPill(r) : '<span class="pill p-warn">今日はまだ</span>')(S.dailychecks.find(r => r.driver === S.me && r.date.startsWith(TODAY)))}</button>
     <button class="tile" data-act="form" data-kind="給油">${I.fuel}<b>給油</b><span>燃費は自動で計算</span></button>
     <button class="tile" data-act="form" data-kind="報告">${I.warn}<b>トラブル報告</b><span>現在地・写真つきで送る</span></button>
     <button class="tile" data-act="maint" ${due?'style="border-color:var(--bad)"':''}>${I.oil}<b>点検・整備</b>${due ? `<span class="pill p-bad">期限が来ている ${due}件</span>` : '<span>オイル・バッテリー・タイヤなど</span>'}</button>
-    ${canStamp('rollcalls') || canStamp('maint') ? (n => `<button class="tile" data-act="stamplist" ${n ? 'style="border-color:#C8302A"' : ''}><span class="seal" aria-hidden="true" style="width:26px;height:38px"><span class="seal-in" style="font-size:10px">確認</span></span><b>確認印</b>${n ? `<span class="pill p-new">未確認 ${n}件</span>` : '<span>点呼・点検の記録を確認する</span>'}</button>`)((canStamp('rollcalls') ? stampable('rollcalls').length : 0) + (canStamp('maint') ? stampable('maint').length : 0)) : ''}
+    ${Object.keys(STAMP_BY).some(canStamp) ? (n => `<button class="tile" data-act="stamplist" ${n ? 'style="border-color:#C8302A"' : ''}><span class="seal" aria-hidden="true" style="width:26px;height:38px"><span class="seal-in" style="font-size:10px">確認</span></span><b>確認印</b>${n ? `<span class="pill p-new">未確認 ${n}件</span>` : '<span>点呼・点検の記録を確認する</span>'}</button>`)(Object.keys(STAMP_BY).reduce((a, k) => a + (canStamp(k) ? stampable(k).length : 0), 0)) : ''}
   </div>
   <div class="section-t">最近の記録</div>
   <div class="card" style="padding:4px 14px">${mine.map(m=>`<div class="log"><span><b>${esc(m.a)}</b><br><span class="k">${esc(m.b)}</span></span><span class="k" style="text-align:right">${esc(m.t.slice(5).replace('-','/'))}</span></div>`).join('') || '<div class="log">まだありません</div>'}</div>`;
@@ -1062,6 +1172,7 @@ function renderDriver(){
   if (sc?.type === 'stop'){ title = '届け先'; body = dStopDetail(sc.key); back = true; }
   else if (sc?.type === 'complete'){ title = '配達完了の報告'; body = dComplete(sc.key); back = true; }
   else if (sc?.type === 'form'){ title = {出庫:'出庫点呼',帰庫:'帰庫点呼',給油:'給油の記録',報告:'トラブル報告'}[sc.kind]; body = dForm(sc.kind); back = true; }
+  else if (sc?.type === 'daily' && S.dc?.me === S.me){ title = '日常点検'; body = dDaily(); back = true; }
   else if (sc?.type === 'maint'){ title = '点検・整備'; body = dMaint(); back = true; }
   else if (sc?.type === 'stamp'){ title = '確認印'; body = dStamp(); back = true; }
   else if (sc?.type === 'rc'){ title = '点呼の記録'; body = rcForm() + `<div class="fixbar"><button class="btn primary block" data-act="rcsave">点呼を記録する</button></div>`; back = true; }
@@ -1205,7 +1316,7 @@ function aImport(){
 }
 /* ---------- 新着（管理画面の 点呼・給油・報告・点検 のタブ） ----------
    この端末で最後にそのタブを開いた時より後に届いた記録の数。自分で入れた分は数えない */
-const NEWK = {rollcall:'rollcalls', fuel:'fuels', report:'reports', maint:'maint'};
+const NEWK = {rollcall:'rollcalls', daily:'dailychecks', fuel:'fuels', report:'reports', maint:'maint'};
 const seenKey = t => `mu.seen.${CL() ? Cloud.email : 'demo'}.${t}`;
 function seenAt(t){ let v = Number(localStorage.getItem(seenKey(t))); if (!v){ v = Date.now(); try { localStorage.setItem(seenKey(t), String(v)); } catch(e){} } return v; }
 function markSeen(t){ try { localStorage.setItem(seenKey(t), String(Date.now())); } catch(e){} }
@@ -1222,7 +1333,7 @@ function aRecords(){
   const dueAll = S.vehicles.reduce((a, v) => a + maintDue(v.no).length, 0);
   const nw = {}; Object.keys(NEWK).forEach(t => { nw[t] = t === tab ? 0 : newCount(t); }); markSeen(tab);
   const newPill = t => nw[t] ? ` <span class="pill p-new" style="padding:1px 8px" aria-label="新着${nw[t]}件">新着 ${nw[t]}</span>` : '';
-  const bulk = (coll, list) => { const u = list.filter(r => !r.stamp && r.id), m = u.filter(r => !CL() || r.driver !== Cloud.email); return u.length ? `<span class="pill p-warn">確認印まだ ${u.length}件</span>${canStamp(coll) && m.length > 1 ? `<button class="mini stampbtn" data-act="stampall" data-coll="${coll}" data-ids="${esc(m.map(r => r.id).join(','))}">表示中の未確認 ${m.length}件にまとめて押す</button>` : ''}` : ''; };
+  const bulk = (coll, list) => { const u = list.filter(r => !r[stField(coll)] && r.id), m = u.filter(r => !CL() || r.driver !== Cloud.email); return u.length ? `<span class="pill p-warn">確認印まだ ${u.length}件</span>${canStamp(coll) && m.length > 1 ? `<button class="mini stampbtn" data-act="stampall" data-coll="${coll}" data-ids="${esc(m.map(r => r.id).join(','))}">表示中の未確認 ${m.length}件にまとめて押す</button>` : ''}` : ''; };
   const ymd = d => d.slice(5).replace('-','/');
   const name = id => esc(drv(id)?.name ?? id);
   let body = '';
@@ -1235,6 +1346,12 @@ function aRecords(){
     body = `${rcBox}<div class="row" style="gap:16px;flex-wrap:wrap"><span class="k">${rcs.length}件</span>${ng ? `<span class="pill p-warn">体調・点検で注意 ${ng}件</span>` : ''}${bulk('rollcalls', rcs)}</div>
     <div class="tblwrap"><table><thead><tr><th>日時</th><th>ドライバー</th><th>車両</th><th>区分</th><th>方法</th><th>アルコール</th><th>健康・睡眠</th><th>日常点検</th><th class="num">メーター</th><th>指示事項・状況</th><th>点呼した人</th><th>確認印</th></tr></thead>
     <tbody>${rcs.map(r => `<tr><td>${esc(ymd(r.date))}</td><td>${name(r.driver)}</td><td>${esc(r.vehicle)}</td><td>${r.kind === '出庫' ? '<span class="pill p-info">出庫</span>' : '<span class="pill p-bad">帰庫</span>'}</td><td>${esc(r.method || '—')}</td><td>${r.drunk === 'あり' ? '<span class="pill p-bad">酒気帯びあり</span>' : r.drunk === 'なし' ? '酒気帯びなし' : ''}${r.alcUsed ? `<span class="sub">検知器 ${esc(r.alcUsed)}</span>` : ''}${r.photoId && CL() ? `<button class="mini" style="margin-top:4px" data-cact="photo" data-id="${esc(r.photoId)}">写真を見る</button>` : (!r.drunk && r.alcPhoto) ? '写真あり' : (!r.drunk ? esc(r.alc || '—') : '')}</td><td>${r.health === '良好' ? '良好' : `<span class="pill p-warn">${esc(r.health)}</span>`}</td><td>${r.kind === '出庫' ? (r.check === '要整備' ? '<span class="pill p-warn">要整備</span>' : esc(r.check || '—')) : ''}</td><td class="num">${r.meter ? Number(r.meter).toLocaleString() + ' km' : ''}</td><td style="white-space:normal;min-width:10em">${[r.road && `状況：${r.road}`, r.instr && `指示：${r.instr}`, r.memo].filter(Boolean).map(esc).join('<br>')}</td><td>${r.byName ? `${esc(r.byName)}<span class="sub">${esc(r.byPost || '')}</span>` : '<span class="k">本人入力</span>'}</td><td>${stampCell('rollcalls', r)}</td></tr>`).join('') || '<tr><td colspan="12" style="text-align:center;color:var(--muted)">この期間の点呼はありません</td></tr>'}</tbody></table></div>`;
+  } else if (tab === 'daily'){
+    const dcs = S.dailychecks.filter(inRange), ng = dcs.filter(r => r.result === '異常あり').length, o = S.a.dcSet || new Set();
+    body = `<div class="row" style="gap:16px;flex-wrap:wrap"><span class="k">${dcs.length}件・行を押すと全部の項目が見られます</span>${ng ? `<span class="pill p-bad">異常あり ${ng}件</span>` : ''}</div>
+    ${['dcOp','dcMt'].map(k => (h => h ? `<div class="row" style="gap:12px;flex-wrap:wrap"><span class="k">${k === 'dcOp' ? '運行管理者' : '整備管理者'}の印</span>${h}</div>` : '')(bulk(k, dcs))).join('')}
+    <div class="tblwrap"><table><thead><tr><th>日時</th><th>点検した人</th><th>車両</th><th>結果</th><th>異常・整備の内容</th><th>運行管理者</th><th>整備管理者</th></tr></thead>
+    <tbody>${dcs.map((r, i) => { const id = r.id || `${r.date}${r.driver}${i}`, op = o.has(id); return `<tr class="brow" data-act="dcopen" data-id="${esc(id)}"><td>${esc(ymd(r.date))}<br><button class="mini" data-act="dcopen" data-id="${esc(id)}" aria-expanded="${op}" style="margin-top:4px">${op ? '閉じる' : '全項目'}</button></td><td style="white-space:nowrap">${name(r.driver)}</td><td style="white-space:nowrap">${esc(r.vehicle)}${r.place ? `<span class="sub">${esc(r.place)}</span>` : ''}</td><td style="white-space:nowrap">${dcPill(r)}</td><td style="white-space:normal;min-width:10em">${dcBad(r)}${r.memo ? `<span class="sub">${esc(r.memo)}</span>` : ''}</td><td>${stampCell('dcOp', r)}</td><td>${stampCell('dcMt', r)}</td></tr>${op ? `<tr><td colspan="7" style="white-space:normal">${dcDetail(r)}</td></tr>` : ''}`; }).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted)">この期間の日常点検はありません</td></tr>'}</tbody></table></div>`;
   } else if (tab === 'fuel'){
     const L = fus.reduce((a,r) => a + r.liters, 0), KM = fus.reduce((a,r) => a + (r.meter - r.prev), 0);
     body = `<div class="row" style="gap:16px;flex-wrap:wrap"><span class="k">${fus.length}件</span><span class="k">給油量 合計 <b style="color:var(--ink)">${L.toLocaleString()} L</b></span><span class="k">平均燃費 <b style="color:var(--ink)">${L ? (KM / L).toFixed(2) : '—'} km/L</b></span></div>
@@ -1258,6 +1375,7 @@ function aRecords(){
   <div class="row between" style="flex-wrap:wrap;gap:10px">
     <div class="chips" role="group" aria-label="記録の種類">
       <button class="chip" aria-pressed="${tab==='rollcall'}" data-act="rectab" data-t="rollcall">点呼${newPill('rollcall')}</button>
+      <button class="chip" aria-pressed="${tab==='daily'}" data-act="rectab" data-t="daily">日常点検${newPill('daily')}</button>
       <button class="chip" aria-pressed="${tab==='fuel'}" data-act="rectab" data-t="fuel">給油${newPill('fuel')}</button>
       <button class="chip" aria-pressed="${tab==='report'}" data-act="rectab" data-t="report">トラブル報告${newPill('report')}</button>
       <button class="chip" aria-pressed="${tab==='maint'}" data-act="rectab" data-t="maint">点検・整備${dueAll ? ` <span class="pill p-bad" style="padding:1px 7px">期限 ${dueAll}</span>` : ''}${newPill('maint')}</button>
@@ -1436,10 +1554,13 @@ function sendChat(text){
 app.addEventListener('input', e => {
   const el = e.target;
   if (el.dataset.rf && S.rc){ S.rc[el.dataset.rf] = el.value; return; }
+  if (el.dataset.dcn && S.dc){ S.dc.notes[el.dataset.dcn] = el.value; dcKeep(); return; }
+  if (el.dataset.dcf && S.dc){ if (el.dataset.dcf !== 'vehicle'){ S.dc[el.dataset.dcf] = el.value; dcKeep(); } return; }
   if (el.dataset.af && S.a.add){ S.a.add[el.dataset.af] = el.value; }
   else if (el.dataset.lf && S.a.add){ S.a.add.lines[Number(el.dataset.i)][el.dataset.lf] = el.value; }
 });
 app.addEventListener('change', e => { const el = e.target;
+  if (el.dataset.dcf === 'vehicle' && S.dc){ const f = S.dc, n = dcNew(el.value); S.dc = {...n, place:f.place || n.place, memo:f.memo}; S.dcMiss = false; dcKeep(); render(); return; }
   if (el.dataset.rf && S.rc){ S.rc[el.dataset.rf] = el.value; if (el.dataset.rf === 'driver'){ S.rc.vehicle = drv(el.value)?.vehicle || ''; render(); } return; }
   if (el.id === 'rec-driver'){ S.a.recDriver = el.value; render(); return; } if (el.dataset.af && S.a.add) S.a.add[el.dataset.af] = el.value; });
 document.getElementById('me-wrap').addEventListener('click', e => {
@@ -1524,6 +1645,11 @@ app.addEventListener('click', e => {
   else if (a === 'back'){ goBack(); }
   else if (a === 'form'){ S.d.form = b.dataset.kind==='報告' ? {type:'トラブル', photos:[]} : {health:'良好', check:'良好'}; if (b.dataset.kind === '出庫'){ const lb = lastBack(drv(S.me).vehicle); if (lb?.meter) S.d.form.meter = Number(lb.meter); } S.d.screen = {type:'form', kind:b.dataset.kind}; }
   else if (a === 'opt'){ S.d.form[b.dataset.name] = b.dataset.val; }
+  else if (a === 'daily'){ dcOpen(); S.dcMiss = false; S.d.screen = {type:'daily'}; }
+  else if (a === 'dcmark'){ const f = S.dc, k = b.dataset.k; if (f.items[k] === b.dataset.v) delete f.items[k]; else f.items[k] = b.dataset.v; dcKeep(); }
+  else if (a === 'dcall'){ dcFill(DC[Number(b.dataset.g) - 1], S.dc).forEach(it => { S.dc.items[it.k] = '○'; }); dcKeep(); }
+  else if (a === 'dcsave'){ if (dcSave()) S.d.screen = null; else { render(); return; } }
+  else if (a === 'dcopen'){ const o = S.a.dcSet || (S.a.dcSet = new Set()), k = b.dataset.id; o.has(k) ? o.delete(k) : o.add(k); }
   else if (a === 'maint'){ S.d.screen = {type:'maint'}; S.d.form = {}; }
   else if (a === 'mhist'){ S.d.screen = {type:'mhist'}; S.d.mfilter = 'all'; }
   else if (a === 'mfilter'){ S.d.mfilter = b.dataset.f; }
@@ -1582,7 +1708,7 @@ app.addEventListener('click', e => {
   else if (a === 'resetcsv'){ if (!S.a.confirmReset){ S.a.confirmReset = true; } else { try { localStorage.removeItem(REAL_KEY); } catch(e){} location.reload(); return; } }
   else if (a === 'applycsv'){ applyCSV(); if (window.__dates?.length){ S.a.date = window.__dates.includes(TODAY) ? TODAY : window.__dates.at(-1); } }
   render();
-  if (['stop','complete','form','back','tab','docomplete','save','maint','mform','msave','mhist'].includes(a)) window.scrollTo(0,0);
+  if (['stop','complete','form','back','tab','docomplete','save','daily','dcsave','maint','mform','msave','mhist'].includes(a)) window.scrollTo(0,0);
 });
 if (window.matchMedia('(min-width: 1000px)').matches && location.hash === '#admin') S.view = 'admin';
 // 本番：Firebaseにログインして共有データで動く。?demo を付けたときだけ、ログインなしのダミーデータで動く
