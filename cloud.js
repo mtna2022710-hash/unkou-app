@@ -8,8 +8,8 @@
 'use strict';
 const CFG = window.FIREBASE_CONFIG;
 const KEEP_MONTHS = 36;   // 記録はすべて3年残す
-const WINDOW_DAYS = 7;    // 配送データを画面に読み込むのは、7日前から先の分だけ（読み込み回数の節約）
-const PAST_DAYS = 14;     // 荷主様は、配送状況で過去2週間分も見られる
+const WINDOW_DAYS = 7;    // 配送データを画面に読み込むのは、7日前から先の分だけ（ドライバー）。CSVの取り込みも同じ（読み込み回数の節約）
+const PAST_DAYS = 14;     // 管理者・荷主様は、配送状況で過去2週間分も見られる
 const REC_DAYS = 40;      // 点呼・給油・報告を画面に読み込むのは40日分（管理画面の「この1ヶ月」用）
 const CHAT_MAX = 300;     // チャットは新しい300件を読み込む
 const PHOTO_PX = 1024;    // 写真は長い辺を1024pxに縮めて保存（数値が読める大きさ）
@@ -133,7 +133,7 @@ function enter() {
     ready.members = true; rerender();
   }, e => A.toast('メンバーを読み込めません：' + errText(e))));
 
-  unsubs.push(db.collection('items').where('date', '>=', daysAgo(C.role === 'shipper' ? PAST_DAYS : WINDOW_DAYS)).onSnapshot(qs => {
+  unsubs.push(db.collection('items').where('date', '>=', daysAgo(C.role === 'driver' ? WINDOW_DAYS : PAST_DAYS)).onSnapshot(qs => {
     S.items = qs.docs.map(d => ({ ...d.data(), id: d.id }));
     setDates(first); first = false;
     ready.items = true; rerender();

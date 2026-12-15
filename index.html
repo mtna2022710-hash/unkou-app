@@ -394,7 +394,7 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script src="maps-config.js?v=2"></script>
 <script src="firebase-config.js?v=1"></script>
-<script src="cloud.js?v=16"></script>
+<script src="cloud.js?v=17"></script>
 <script>
 (() => {
 // 試作のダミーデータは 11/25 の想定。本物のCSVを取り込んだら、本当の今日の日付で動く（useRealDates）
@@ -1284,10 +1284,9 @@ function renderDriver(){
 /* =================== 管理画面 =================== */
 // 住所の番地（1-4-2 など）は途中で折り返さない
 const keepNo = h => h.replace(/([0-9０-９]+(?:[-－‐ー−][0-9０-９]+)+)/g, '<span style="white-space:nowrap">$1</span>');
-// 荷主様だけ：過去2週間（昨日〜14日前）のうち、配送があった日のタブ。見るだけ
+// 過去2週間（昨日〜14日前）のうち、配送があった日のタブ（管理者・荷主様）。見るだけ
 const PAST_DAYS = 14;
 function pastDays(){
-  if (!isShipper()) return [];
   const d = new Date(TODAY + 'T00:00:00'); d.setDate(d.getDate() - PAST_DAYS);
   const from = `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}`;
   return [...new Set(S.items.map(i => i.date))].filter(x => x >= from && x < TODAY).sort().reverse();
@@ -1300,7 +1299,7 @@ function aBoard(){
   return `
   <div class="row between" style="flex-wrap:wrap;gap:10px"><div class="row" style="gap:12px;flex-wrap:wrap"><h2>配送状況</h2><button class="btn primary" style="min-height:38px;padding:6px 14px" data-act="apage" data-page="add">＋ 納品追加</button></div>
     <div class="chips"><button class="chip" aria-pressed="${date===TODAY}" data-act="adate" data-date="${TODAY}">今日 ${fmtDate(TODAY)}</button><button class="chip" aria-pressed="${date===TOMORROW}" data-act="adate" data-date="${TOMORROW}">明日 ${fmtDate(TOMORROW)}</button></div></div>
-  ${isShipper() ? `<div class="pastdays" role="group" aria-label="過去2週間の配送"><span class="k">過去2週間</span>${days.map(x => `<button class="chip" aria-pressed="${date===x}" data-act="adate" data-date="${x}">${fmtDate(x)}</button>`).join('') || '<span class="k">配送の記録はまだありません</span>'}</div>` : ''}
+  <div class="pastdays" role="group" aria-label="過去2週間の配送"><span class="k">過去2週間</span>${days.map(x => `<button class="chip" aria-pressed="${date===x}" data-act="adate" data-date="${x}">${fmtDate(x)}</button>`).join('') || '<span class="k">配送の記録はまだありません</span>'}</div>
   <div class="dcards">
     ${S.drivers.map(d => { const p = progress(date, d.id), lic = isShipper() ? null : licenseState(d);   /* 免許の期限は社内の話なので、荷主様には出さない */ return `
       <div class="dcard" role="button" tabindex="0" style="${S.a.driver===d.id?'border-color:var(--accent)':''}" data-act="afilter" data-id="${d.id}">
@@ -1313,7 +1312,7 @@ function aBoard(){
       </div>`; }).join('')}
     <button class="dcard" style="text-align:left;${S.a.driver==='none'?'border-color:var(--accent)':''}" data-act="afilter" data-id="none">
       <b>未割り当て</b><span style="font-size:22px;font-weight:700;color:${unassigned?'var(--bad)':'var(--ok)'}">${unassigned}<span class="k"> 軒</span></span>
-      <span class="k">${unassigned? 'ドライバーを選んでください' : 'すべて割り当て済み'}</span>
+      <span class="k">${unassigned? (past || isShipper() ? '担当が決まっていません' : 'ドライバーを選んでください') : 'すべて割り当て済み'}</span>
     </button>
   </div>
   <div class="row between" style="flex-wrap:wrap"><span class="k">${S.a.driver==='all'?'全員':S.a.driver==='none'?'未割り当て':esc(drv(S.a.driver).name)}の届け先 ${shown.length}軒</span>${S.a.driver!=='all'?`<button class="chip" data-act="afilter" data-id="all">全員を表示</button>`:''}</div>
@@ -1325,7 +1324,7 @@ function aBoard(){
         ${!past && s.items.some(i=>i.manual) && (!isShipper() || s.items.filter(i=>i.manual).every(i=>i.manualBy===Cloud.email)) ? (S.a.confirmDel===s.key ? `<span class="row" style="gap:6px;margin-top:6px"><button class="mini danger" data-act="delmanual" data-key="${esc(s.key)}">手入力分を削除する</button><button class="mini" data-act="canceldel">やめる</button></span>` : `<button class="mini" style="margin-top:6px" data-act="askdel" data-key="${esc(s.key)}">手入力分を削除</button>`) : ''}</td>
       <td>${keepNo(esc(s.addr1.replace(/^大阪府/,'')))}${s.addr2?`<span class="sub">${esc(s.addr2)}</span>`:''}</td>
       <td>${esc(s.kind)}</td><td class="num">${s.items.length}</td><td class="num">${kg(s.kg)} kg</td>
-      <td>${isShipper() ? (s.driver ? esc(drv(s.driver)?.name ?? '') : '<span class="pill p-bad">未割り当て</span>') : `<select class="${s.driver?'':'unassigned'}" data-assign="${esc(s.key)}" aria-label="ドライバー"><option value="">未割り当て</option>${S.drivers.map(d=>`<option value="${d.id}" ${d.id===s.driver?'selected':''}>${esc(d.name)}</option>`).join('')}</select>`}</td>
+      <td>${isShipper() || past ? (s.driver ? esc(drv(s.driver)?.name ?? '') : '<span class="pill p-bad">未割り当て</span>') : `<select class="${s.driver?'':'unassigned'}" data-assign="${esc(s.key)}" aria-label="ドライバー"><option value="">未割り当て</option>${S.drivers.map(d=>`<option value="${d.id}" ${d.id===s.driver?'selected':''}>${esc(d.name)}</option>`).join('')}</select>`}</td>
     </tr>${op ? `<tr class="bdetail"><td colspan="7">
       <div class="row" style="gap:16px;flex-wrap:wrap;margin-bottom:8px"><span class="k">品目 ${s.items.length}・合計 <b style="color:var(--ink)">${kg(s.kg)} kg</b></span>${s.tel?`<span class="k">電話 <b style="color:var(--ink)">${esc(s.tel)}</b></span>`:''}${s.code?`<span class="k">送り先コード ${esc(s.code)}</span>`:''}</div>
       <div class="bitems">${stopItems(s)}</div></td></tr>` : ''}`; }).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted)">該当なし</td></tr>'}</tbody>
