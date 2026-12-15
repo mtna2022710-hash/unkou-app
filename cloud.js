@@ -1,6 +1,6 @@
 /* Firebase（みんなで共有するデータ置き場）とのやりとり
    ・ログイン（メール＋パスワード）。members/{メール} に登録された人だけ使える
-   ・担当（役割）：admin＝管理者 / driver＝ドライバー / shipper＝荷主の事務（配送ボードを見る・配送を手で追加・連絡チャット・CSV取り込み）
+   ・担当（役割）：admin＝管理者 / driver＝ドライバー / shipper＝荷主の事務（配送状況を見る・納品追加・連絡チャット・CSV取り込み）
    ・共有するもの：配送データ（items）、積み込みの照合（loads）、メンバー（members）、
      点呼（rollcalls）・アルコール検知器の写真（photos）・給油（fuels）・報告（reports）・整備記録（maint）・日常点検（dailychecks）・帰庫報告（returns）・連絡チャット（chat）
    ・どの記録も3年より古いものは消す（管理者がログインした時に1日1回） */
@@ -380,7 +380,7 @@ C.membersHTML = function () {
   const f = C.form || (C.form = blank()), rows = C.members;
   const roleSel = (attr, v) => `<select class="inp" ${attr}>${Object.entries(ROLE).map(([k, n]) => `<option value="${k}" ${v === k ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
   return `<h2>従業員・車両</h2>
-  <div class="k">ここに登録した人だけがアプリにログインできます。担当で見られる画面が変わります（荷主（事務）は配送ボードを見る・配送を手で追加・連絡チャット・CSV取り込みだけ）。</div>
+  <div class="k">ここに登録した人だけがアプリにログインできます。担当で見られる画面が変わります（荷主（事務）は配送状況を見る・納品追加・連絡チャット・CSV取り込みだけ）。</div>
   <div class="tblwrap"><table><thead><tr><th>氏名</th><th>メールアドレス</th><th>担当</th><th>役職</th><th>担当車両</th><th>電話番号</th><th>免許証の有効期限</th><th></th></tr></thead><tbody>
   ${rows.map(m => C.edit && C.edit.email === m.email ? `<tr>
       <td><input class="inp" data-ce="name" value="${esc(C.edit.name)}"></td><td>${esc(m.email)}</td>
