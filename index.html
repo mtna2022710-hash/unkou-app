@@ -19,7 +19,7 @@
   --bg:#EEF1F4; --surface:#FFFFFF; --sunk:#F6F8FA; --ink:#15202B; --muted:#5A6776; --line:#D6DDE4;
   --accent:#D9581A; --accent-ink:#FFFFFF; --accent-soft:#FCE9DE;
   --ok:#1C7F47; --ok-soft:#DDF2E5; --warn:#9A6411; --warn-soft:#FBEFD6; --bad:#B9302A; --bad-soft:#F9E0DE;
-  --info:#225C9C; --info-soft:#DEE9F6;
+  --info:#225C9C; --info-soft:#DEE9F6; --yel:#FFEE99; --yel-line:#E8CF5A; --off:#E4E8EC;
   --font:"BIZ UDPGothic","Hiragino Sans","Yu Gothic UI","Meiryo",system-ui,sans-serif;
   --r:12px;
 }
@@ -27,12 +27,12 @@
   --bg:#0E141A; --surface:#17202A; --sunk:#121A22; --ink:#E6ECF1; --muted:#97A5B3; --line:#2A3642;
   --accent:#F0874A; --accent-ink:#1A0E06; --accent-soft:#3A2416;
   --ok:#47C27F; --ok-soft:#163424; --warn:#E3AE4A; --warn-soft:#3A2E14; --bad:#F07368; --bad-soft:#3C1C1A;
-  --info:#77AEEA; --info-soft:#18293C; color-scheme:dark }}
+  --info:#77AEEA; --info-soft:#18293C; --yel:#4D4210; --yel-line:#75651C; --off:#26303A; color-scheme:dark }}
 :root[data-theme="dark"]{
   --bg:#0E141A; --surface:#17202A; --sunk:#121A22; --ink:#E6ECF1; --muted:#97A5B3; --line:#2A3642;
   --accent:#F0874A; --accent-ink:#1A0E06; --accent-soft:#3A2416;
   --ok:#47C27F; --ok-soft:#163424; --warn:#E3AE4A; --warn-soft:#3A2E14; --bad:#F07368; --bad-soft:#3C1C1A;
-  --info:#77AEEA; --info-soft:#18293C; color-scheme:dark }
+  --info:#77AEEA; --info-soft:#18293C; --yel:#4D4210; --yel-line:#75651C; --off:#26303A; color-scheme:dark }
 *{box-sizing:border-box}
 body{background:var(--bg);color:var(--ink);font-family:var(--font);font-size:15px;line-height:1.55;font-variant-numeric:tabular-nums}
 button,input,select,textarea{font:inherit;color:inherit}
@@ -144,6 +144,7 @@ textarea.inp{min-height:96px;font-size:15px}
 .dckey{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--muted)}
 .dcg{display:flex;flex-direction:column;gap:0;padding:12px 14px 4px}
 .dch{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:34px;padding-bottom:6px}
+.dch .mini{flex:none;white-space:nowrap}
 .dcrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
 .dcl{font-size:15px;line-height:1.4;overflow-wrap:anywhere}
 .dcrow.miss .dcl{color:var(--bad);font-weight:700}
@@ -154,6 +155,14 @@ textarea.inp{min-height:96px;font-size:15px}
 .dcm button[data-v="×"][aria-pressed="true"]{border-color:var(--bad);background:var(--bad-soft);color:var(--bad)}
 .dcm button[data-v="▲"][aria-pressed="true"]{border-color:var(--warn);background:var(--warn-soft);color:var(--warn)}
 .dcm button[data-v="なし"][aria-pressed="true"]{border-color:var(--muted);background:var(--bg);color:var(--ink)}
+.dcrow.cyc{background:var(--yel);margin:0 -14px;padding:8px 14px;border-top-color:var(--yel-line)}
+.dcg .dcrow:last-child.cyc{margin-bottom:-4px;border-radius:0 0 var(--r) var(--r)}
+.dcrow.cyc small{display:block;font-size:12px;font-weight:400;color:var(--ink);margin-top:2px}
+.dcrow.cyc.off{background:var(--off);border-top-color:var(--line)}
+.dcrow.cyc.off .dcl,.dcrow.cyc.off small{color:var(--muted)}
+.dcrow.cyc.off .dcm button{border-width:1px;border-color:var(--line);background:transparent;color:var(--muted);opacity:.45;cursor:not-allowed}
+.dcrow.cyc.off .dcm button[aria-pressed="true"]{border-width:2px;border-color:var(--muted);opacity:.9}
+.dcy{background:var(--yel);color:var(--ink);padding:1px 6px;border-radius:5px}
 .dcrow.eq{grid-template-columns:1fr}
 .dcrow.eq .dcm{justify-content:flex-end}
 .dcnote{grid-column:1/-1}
@@ -382,7 +391,7 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script src="maps-config.js?v=2"></script>
 <script src="firebase-config.js?v=1"></script>
-<script src="cloud.js?v=10"></script>
+<script src="cloud.js?v=11"></script>
 <script>
 (() => {
 // 試作のダミーデータは 11/25 の想定。本物のCSVを取り込んだら、本当の今日の日付で動く（useRealDates）
@@ -510,8 +519,8 @@ function maintState(no, def){
   return {due: days <= 0, last, next, days, text: days <= 0 ? `${fmtDate(next)}から未実施` : `あと${days}日（${fmtDate(next)}まで）`};
 }
 const MAINT_LIST = MAINT.filter(d => !d.inOil);
-// 記録は1年6ヶ月分残す（それより古いものは消す。配送データ・点呼・給油・報告・チャットも同じ）
-let KEEP_FROM = addMonths(TODAY, -18);
+// 記録は3年分残す（それより古いものは消す。配送データ・点呼・給油・報告・チャットも同じ）
+let KEEP_FROM = addMonths(TODAY, -36);
 function pruneMaint(){ S.maint = S.maint.filter(r => r.date.slice(0,10) >= KEEP_FROM).sort((a,b) => b.date.localeCompare(a.date)); }  // 画面に並べる項目（エレメントはオイル交換の中）
 const maintDue = no => no ? MAINT.map(d => ({...d, st: maintState(no, d)})).filter(x => x.st.due) : [];
 (function seedMaint(){
@@ -532,7 +541,7 @@ const maintDue = no => no ? MAINT.map(d => ({...d, st: maintState(no, d)})).filt
   add('1170','d3','battery','2026-10-22 07:05', null);
   add('1170','d3','tire','2026-11-15 07:00', null);
   add('1170','d3','grease','2026-09-20 16:10', null);
-  // それより前の記録（約2年半分のダミー。1年6ヶ月より前は pruneMaint で消える）
+  // それより前の記録（約2年半分のダミー。3年より前は pruneMaint で消える）
   let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const NOTE = {battery:['液量 少し減り','端子に白い粉→清掃'], tire:['右前 補充','左後 補充','後輪 少し低め→補充'], grease:['']};
   for (const [no, driver] of [['1155','d1'],['1162','d2'],['1170','d3']]){
@@ -871,7 +880,8 @@ function saveRollcall(){
   S.rc = null; return true;
 }
 /* ---------- 日常点検（日常点検記録表と同じ21項目） ----------
-   ○＝良好　×＝異常あり　▲＝異常があったが整備した。※（opt）は走行距離や運行時の状態から見て適切な時期だけでよいので、空のままでも記録できる
+   ○＝良好　×＝異常あり　▲＝異常があったが整備した。※（opt）は毎日でなくてよい項目：DC_CYCLE ヶ月に1回。
+   同じ車両で ○ か ▲ が付いたら、次の時期まで灰色で押せない（×のままなら押せる）。時期が来ていても空のまま記録はできる
    eq＝車によって付いていない装置。「なし」を選べて、次の点検では同じ車両の「なし」を最初から入れておく */
 const DC = [
   ['ブレーキ', [['b1','踏みしろ、きき'], ['b2','液量',{eq:1}], ['b3','空気圧力の上り具合',{eq:1}], ['b4','バルブからの排気音',{eq:1}], ['b5','レバーの引きしろ'], ['b6','チャンバのロッドのストローク・ドラムとライニングとのすき間',{opt:1}]]],
@@ -884,6 +894,16 @@ const DC = [
   ['運行において異常が認められた箇所', [['x1','当該箇所に異常がない']]],
 ].map(([name, items], i) => ({no:i+1, name, items:items.map(([k, label, o]) => ({k, label, opt:!!o?.opt, eq:!!o?.eq}))}));
 const DC_ITEMS = DC.flatMap(g => g.items.map(it => ({...it, g:g.name})));
+const DC_CYCLE = 1;   // ※の点検の周期（ヶ月）
+// ※の項目が済んでいるか：その車両でいちばん新しく付けた印が ○ か ▲ で、周期の中なら {date, mark, next}
+function dcDone(no, it){
+  if (!it.opt || !no) return null;
+  const r = S.dailychecks.filter(x => x.vehicle === no && x.items?.[it.k]).sort((a,b) => b.date.localeCompare(a.date))[0];
+  if (!r || r.items[it.k] === '×') return null;
+  const next = addMonths(r.date, DC_CYCLE);
+  return next > TODAY ? {date:r.date.slice(0,10), mark:r.items[it.k], next} : null;
+}
+const md = d => `${Number(d.slice(5,7))}/${Number(d.slice(8,10))}`;
 const DC_NAME = {'○':'良好', '×':'異常あり', '▲':'異常があったが整備した', 'なし':'この装置は付いていない'};
 const dcLast = no => S.dailychecks.filter(r => r.vehicle === no).sort((a,b) => b.date.localeCompare(a.date))[0] || null;
 const dcToday = (no, id) => S.dailychecks.find(r => r.vehicle === no && r.driver === id && r.date.startsWith(TODAY)) || null;
@@ -903,19 +923,19 @@ function dcOpen(){
   S.dc = f && f.day === TODAY && f.me === S.me && f.items ? f : dcNew(drv(S.me)?.vehicle || '');
 }
 // 「残りを○」で入れてよい項目。車によって付いていない装置は、前回その車両で点検していたときだけ
-const dcFill = (g, f) => g.items.filter(it => !f.items[it.k] && (!it.eq || ['○','×','▲'].includes(dcLast(f.vehicle)?.items?.[it.k])));
+const dcFill = (g, f) => g.items.filter(it => !f.items[it.k] && !dcDone(f.vehicle, it) && (!it.eq || ['○','×','▲'].includes(dcLast(f.vehicle)?.items?.[it.k])));
 const dcLeft = f => DC_ITEMS.filter(it => !it.opt && !f.items[it.k]);
 const dcLog = r => `<div class="log"><span><b>${esc(r.vehicle)}</b> ${dcPill(r)}${dcBad(r)}${r.memo ? `<br><span class="k">${esc(r.memo)}</span>` : ''}</span><span class="k" style="text-align:right">${esc(r.date.slice(5).replace('-','/'))}</span></div>`;
 function dDaily(){
   const f = S.dc, left = dcLeft(f), done = f.vehicle ? dcToday(f.vehicle, S.me) : null, last = dcLast(f.vehicle);
   const nos = [...new Set([drv(S.me)?.vehicle, f.vehicle, ...S.vehicles.map(v => v.no)].filter(Boolean))];
-  const bad = DC_ITEMS.some(it => f.items[it.k] === '×'), was = last ? DC_ITEMS.filter(it => last.items?.[it.k] === '×') : [];
+  const bad = DC_ITEMS.some(it => f.items[it.k] === '×' && !dcDone(f.vehicle, it)), was = last ? DC_ITEMS.filter(it => last.items?.[it.k] === '×') : [];
   const mine = S.dailychecks.filter(r => r.driver === S.me).slice(0, 5);
-  const row = it => { const v = f.items[it.k] || '', marks = it.eq ? ['なし','○','×','▲'] : ['○','×','▲']; return `
-    <div class="dcrow ${it.eq ? 'eq' : ''} ${S.dcMiss && !it.opt && !v ? 'miss' : ''}" id="dc-${it.k}">
-      <span class="dcl" id="dcl-${it.k}">${it.opt ? '<span class="k">※</span>' : ''}${esc(it.label)}</span>
-      <span class="dcm" role="group" aria-labelledby="dcl-${it.k}">${marks.map(m => `<button type="button" data-act="dcmark" data-k="${it.k}" data-v="${m}" aria-pressed="${v === m}" aria-label="${DC_NAME[m]}">${m}</button>`).join('')}</span>
-      ${v === '×' || v === '▲' ? `<input class="inp dcnote" data-dcn="${it.k}" value="${esc(f.notes[it.k] || '')}" placeholder="${v === '×' ? 'どんな異常か（必須）' : 'どう直したか（必須）'}" aria-label="${esc(it.label)}の${v === '×' ? '異常の内容' : '整備の内容'}">` : ''}
+  const row = it => { const ok = dcDone(f.vehicle, it), v = ok ? ok.mark : f.items[it.k] || '', marks = it.eq ? ['なし','○','×','▲'] : ['○','×','▲']; return `
+    <div class="dcrow ${it.eq ? 'eq' : ''} ${it.opt ? (ok ? 'cyc off' : 'cyc') : ''} ${S.dcMiss && !it.opt && !v ? 'miss' : ''}" id="dc-${it.k}">
+      <span class="dcl" id="dcl-${it.k}">${it.opt ? '※' : ''}${esc(it.label)}${it.opt ? `<small>${ok ? `${md(ok.date)}に点検済み・次は${md(ok.next)}から` : `${DC_CYCLE}ヶ月に1回`}</small>` : ''}</span>
+      <span class="dcm" role="group" aria-labelledby="dcl-${it.k}">${marks.map(m => `<button type="button" data-act="dcmark" data-k="${it.k}" data-v="${m}" aria-pressed="${v === m}" aria-label="${DC_NAME[m]}" ${ok ? 'disabled' : ''}>${m}</button>`).join('')}</span>
+      ${!ok && (v === '×' || v === '▲') ? `<input class="inp dcnote" data-dcn="${it.k}" value="${esc(f.notes[it.k] || '')}" placeholder="${v === '×' ? 'どんな異常か（必須）' : 'どう直したか（必須）'}" aria-label="${esc(it.label)}の${v === '×' ? '異常の内容' : '整備の内容'}">` : ''}
     </div>`; };
   return `
   ${done ? `<div class="card row between"><span><b>今日の点検は記録済み</b><br><span class="k">${esc(done.date.slice(11))}・${esc(done.vehicle)}</span></span>${dcPill(done)}</div>` : ''}
@@ -923,7 +943,7 @@ function dDaily(){
     <label class="f">車両<select class="inp" data-dcf="vehicle">${nos.length ? '' : '<option value="">車両が登録されていません</option>'}${nos.map(n => `<option value="${esc(n)}" ${n === f.vehicle ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
     <label class="f">点検場所<input class="inp" data-dcf="place" value="${esc(f.place)}" placeholder="例 本社車庫"></label>
   </div>
-  <div class="dckey"><span><b class="ok-t">○</b> 良好</span><span><b class="bad-t">×</b> 異常あり</span><span><b style="color:var(--warn)">▲</b> 異常があったが整備した</span><span><b>なし</b> その装置が付いていない車</span><span>※ は必要な時期だけでOK（空のままで可）</span></div>
+  <div class="dckey"><span><b class="ok-t">○</b> 良好</span><span><b class="bad-t">×</b> 異常あり</span><span><b style="color:var(--warn)">▲</b> 異常があったが整備した</span><span><b>なし</b> その装置が付いていない車</span><span><b class="dcy">※ 黄色</b> ${DC_CYCLE}ヶ月に1回の点検。済んだらグレーになって、次の時期まで押せません</span></div>
   ${DC.map(g => { return `<section class="card dcg" aria-label="${esc(g.name)}">
     <div class="dch"><b>${g.no}. ${esc(g.name)}</b>${g.items.length > 1 && dcFill(g, f).length ? `<button type="button" class="mini" data-act="dcall" data-g="${g.no}">残りを○</button>` : ''}</div>
     ${g.no === 8 && was.length ? `<div class="k">前回（${esc(last.date.slice(5,10).replace('-','/'))}）×だった所：${was.map(it => esc(`${it.g}の${it.label}`)).join('、')}</div>` : ''}
@@ -935,6 +955,7 @@ function dDaily(){
 }
 function dcSave(){
   const f = S.dc, left = dcLeft(f);
+  DC_ITEMS.forEach(it => { if (dcDone(f.vehicle, it)) delete f.items[it.k]; });   // 途中でほかの人が済ませた※は、二重に記録しない
   const jump = k => requestAnimationFrame(() => document.getElementById('dc-' + k)?.scrollIntoView({block:'center'}));
   if (!f.vehicle){ toast('車両を選んでください'); return false; }
   if (left.length){ S.dcMiss = true; toast(`まだ付けていない項目が${left.length}つあります`); jump(left[0].k); return false; }
@@ -1103,10 +1124,10 @@ function dMaint(){
     </button>`; }).join('')}
   <div class="section-t">この車両の記録（最近の${hist.length}件）</div>
   <div class="card" style="padding:4px 14px">${hist.map(maintLog).join('') || '<div class="log">まだありません</div>'}</div>
-  ${all.length ? `<button class="btn block" data-act="mhist">詳しく見る（過去1年6ヶ月分・${all.length}件）</button>` : ''}`;
+  ${all.length ? `<button class="btn block" data-act="mhist">詳しく見る（過去3年分・${all.length}件）</button>` : ''}`;
 }
 const maintLog = r => `<div class="log"><span><b>${esc(maintName(r))}</b>${r.result === '要対応' ? ' <span class="pill p-warn">要対応</span>' : ''}<br><span class="k">${esc(maintNote(r).replace(/^要対応・?/, ''))}${r.driver !== S.me ? `・${esc(drv(r.driver)?.name ?? '')}` : ''}</span></span><span class="k" style="text-align:right">${esc(r.date.slice(0,10).replace(/-/g,'/'))}</span></div>`;
-// 過去1年6ヶ月分の記録。項目で絞り込めて、月ごとに分けて出す
+// 過去3年分の記録。項目で絞り込めて、月ごとに分けて出す
 function dMaintHist(){
   const no = drv(S.me).vehicle, f = S.d.mfilter || 'all';
   const all = S.maint.filter(r => r.vehicle === no);
@@ -1115,11 +1136,11 @@ function dMaintHist(){
   const months = [...new Set(list.map(r => r.date.slice(0,7)))];
   const chips = [['all','すべて'], ...MAINT_LIST.map(d => [d.k, d.name.replace(/点検$/, '')])];
   return `
-  <div class="card row between"><span><span class="k">車両</span><br><b>${esc(no)}</b></span><span style="text-align:right"><span class="k">${esc(fmtDate(KEEP_FROM))}〜（1年6ヶ月分）</span><br><b>${list.length}件</b></span></div>
+  <div class="card row between"><span><span class="k">車両</span><br><b>${esc(no)}</b></span><span style="text-align:right"><span class="k">${esc(fmtDate(KEEP_FROM))}〜（3年分）</span><br><b>${list.length}件</b></span></div>
   <div class="chips" role="group" aria-label="項目で絞り込む">${chips.map(([k, n]) => `<button class="chip" aria-pressed="${f === k}" data-act="mfilter" data-f="${k}">${esc(n)} ${all.filter(r => match(r, k)).length}</button>`).join('')}</div>
   ${months.map(m => `<div class="section-t">${Number(m.slice(0,4))}年${Number(m.slice(5,7))}月</div>
     <div class="card" style="padding:4px 14px">${list.filter(r => r.date.startsWith(m)).map(maintLog).join('')}</div>`).join('') || '<div class="card k">記録はありません</div>'}
-  <div class="k" style="text-align:center">1年6ヶ月より前の記録は自動で消えます</div>`;
+  <div class="k" style="text-align:center">3年より前の記録は自動で消えます</div>`;
 }
 function dMaintForm(k){
   const def = MAINT.find(d => d.k === k), no = drv(S.me).vehicle, st = maintState(no, def), f = S.d.form;
@@ -1176,7 +1197,7 @@ function renderDriver(){
   else if (sc?.type === 'maint'){ title = '点検・整備'; body = dMaint(); back = true; }
   else if (sc?.type === 'stamp'){ title = '確認印'; body = dStamp(); back = true; }
   else if (sc?.type === 'rc'){ title = '点呼の記録'; body = rcForm() + `<div class="fixbar"><button class="btn primary block" data-act="rcsave">点呼を記録する</button></div>`; back = true; }
-  else if (sc?.type === 'mhist'){ title = '点検・整備の記録（1年6ヶ月分）'; body = dMaintHist(); back = true; }
+  else if (sc?.type === 'mhist'){ title = '点検・整備の記録（3年分）'; body = dMaintHist(); back = true; }
   else if (sc?.type === 'mform'){ title = MAINT.find(d => d.k === sc.k).name; body = dMaintForm(sc.k); back = true; }
   else if (S.d.tab === 'stops'){ title = `${fmtDate(TODAY)} 配達リスト`; body = dStops(); }
   else if (S.d.tab === 'records'){ title = '記録'; body = dRecords(); }
@@ -1363,8 +1384,8 @@ function aRecords(){
     body = `<div class="k">オイル交換 12,000kmごと（エレメントはオイル交換2回に1回、オイル交換の記録で一緒に入力）・バッテリー点検と空気圧点検 1ヶ月に1回・グリスアップ 2ヶ月に1回。期限が来たら、記録されるまでドライバーのホームにお知らせが出ます。</div>
     <div class="tblwrap"><table><thead><tr><th>車両</th><th class="num">今のメーター</th>${MAINT_LIST.map(d => `<th>${esc(d.name)}</th>`).join('')}</tr></thead>
     <tbody>${vs.map(v => `<tr><td><b>${esc(v.no)}</b><span class="sub">${esc(holder(v.no)?.name ?? '担当なし')}</span></td><td class="num">${curMeter(v.no).toLocaleString()} km</td>${MAINT_LIST.map(d => { const st = maintState(v.no, d), el = d.k === 'oil' ? maintState(v.no, MAINT[1]) : null; return `<td>${st.due || el?.due ? `<span class="pill p-bad">${d.km ? '交換' : '点検'}が必要</span>` : '<span class="pill p-ok">OK</span>'}<span class="sub">${esc(st.text)}</span><span class="sub">前回 ${st.last ? esc(st.last.date.slice(5,10).replace('-','/')) + (st.last.meter ? `・${Number(st.last.meter).toLocaleString()}km` : '') : 'なし'}</span>${el ? `<span class="sub">エレメント：${el.due ? '<b class="bad-t">交換が必要</b>' : esc(el.text)}</span>` : ''}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>
-    <div class="row between" style="flex-wrap:wrap;gap:8px;margin-top:6px"><span class="section-t" style="margin:0">${span2y ? `過去1年6ヶ月分（${esc(KEEP_FROM.slice(0,10).replace(/-/g,'/'))}〜）` : 'この1ヶ月'}の記録 ${mts.length}件</span>${bulk('maint', mts)}
-      <div class="chips" role="group" aria-label="記録の期間"><button class="chip" aria-pressed="${!span2y}" data-act="mspan" data-s="1m">1ヶ月</button><button class="chip" aria-pressed="${span2y}" data-act="mspan" data-s="2y">1年6ヶ月分</button></div></div>
+    <div class="row between" style="flex-wrap:wrap;gap:8px;margin-top:6px"><span class="section-t" style="margin:0">${span2y ? `過去3年分（${esc(KEEP_FROM.slice(0,10).replace(/-/g,'/'))}〜）` : 'この1ヶ月'}の記録 ${mts.length}件</span>${bulk('maint', mts)}
+      <div class="chips" role="group" aria-label="記録の期間"><button class="chip" aria-pressed="${!span2y}" data-act="mspan" data-s="1m">1ヶ月</button><button class="chip" aria-pressed="${span2y}" data-act="mspan" data-s="2y">3年分</button></div></div>
     <div class="tblwrap"><table><thead><tr><th>日時</th><th>ドライバー</th><th>車両</th><th>内容</th><th class="num">ODOメーター</th><th>結果・メモ</th><th>確認印</th></tr></thead>
     <tbody>${mts.map(r => `<tr><td>${esc(span2y ? r.date.slice(0,10).replace(/-/g,'/') : ymd(r.date))}</td><td>${name(r.driver)}</td><td>${esc(r.vehicle)}</td><td>${esc(maintName(r))}</td><td class="num">${r.meter ? Number(r.meter).toLocaleString() + ' km' : ''}</td><td style="white-space:normal">${r.result === '要対応' ? '<span class="pill p-warn">要対応</span> ' : (r.meter ? '' : '良好 ')}${esc(r.memo || '')}</td><td>${stampCell('maint', r)}</td></tr>`).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted)">この期間の記録はありません</td></tr>'}</tbody></table></div>`;
   } else {
@@ -1713,7 +1734,7 @@ app.addEventListener('click', e => {
 if (window.matchMedia('(min-width: 1000px)').matches && location.hash === '#admin') S.view = 'admin';
 // 本番：Firebaseにログインして共有データで動く。?demo を付けたときだけ、ログインなしのダミーデータで動く
 if (window.Cloud && window.FIREBASE_CONFIG && !/[?&]demo\b/.test(location.search)){
-  Cloud.start({S, render, toast, get TODAY(){ return TODAY; }, get TOMORROW(){ return TOMORROW; }, setDates(t, tm){ TODAY = t; TOMORROW = tm; KEEP_FROM = addMonths(t, -18); }, pruneMaint});
+  Cloud.start({S, render, toast, get TODAY(){ return TODAY; }, get TOMORROW(){ return TOMORROW; }, setDates(t, tm){ TODAY = t; TOMORROW = tm; KEEP_FROM = addMonths(t, -36); }, pruneMaint});
 } else render();
 })();
 </script>

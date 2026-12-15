@@ -3,11 +3,11 @@
    ・担当（役割）：admin＝管理者 / driver＝ドライバー / shipper＝荷主の事務（配送ボードを見る・配送を手で追加・連絡チャット・CSV取り込み）
    ・共有するもの：配送データ（items）、積み込みの照合（loads）、メンバー（members）、
      点呼（rollcalls）・アルコール検知器の写真（photos）・給油（fuels）・報告（reports）・点検整備（maint）・日常点検（dailychecks）・連絡チャット（chat）
-   ・どの記録も1年6ヶ月より古いものは消す（管理者がログインした時に1日1回） */
+   ・どの記録も3年より古いものは消す（管理者がログインした時に1日1回） */
 (function () {
 'use strict';
 const CFG = window.FIREBASE_CONFIG;
-const KEEP_MONTHS = 18;   // 記録はすべて1年6ヶ月残す
+const KEEP_MONTHS = 36;   // 記録はすべて3年残す
 const WINDOW_DAYS = 7;    // 配送データを画面に読み込むのは、7日前から先の分だけ（読み込み回数の節約）
 const REC_DAYS = 40;      // 点呼・給油・報告を画面に読み込むのは40日分（管理画面の「この1ヶ月」用）
 const CHAT_MAX = 300;     // チャットは新しい300件を読み込む
@@ -307,7 +307,7 @@ C.importCSV = async function (r) {
   r.busy = false; A.render();
 };
 
-/* ---------- 1年6ヶ月より古い記録を消す（管理者・1日1回） ---------- */
+/* ---------- 3年より古い記録を消す（管理者・1日1回） ---------- */
 async function prune() {
   const today = ymd(new Date()), key = 'mu.pruned';
   if (localStorage.getItem(key) === today) return;
