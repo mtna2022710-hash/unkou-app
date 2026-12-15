@@ -151,6 +151,13 @@ textarea.inp{min-height:96px;font-size:15px}
 .photo{display:grid;place-items:center;min-height:120px;border:2px dashed var(--line);border-radius:12px;color:var(--muted);text-align:center;cursor:pointer;overflow:hidden;background:var(--surface)}
 .photo img{width:100%;max-height:220px;object-fit:cover}
 .photo input{position:absolute;opacity:0;width:1px;height:1px}
+.pgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.pthumb{position:relative;aspect-ratio:1;border-radius:12px;overflow:hidden;border:1px solid var(--line);background:var(--sunk)}
+.pthumb img{width:100%;height:100%;object-fit:cover;display:block}
+.pthumb button{position:absolute;top:4px;right:4px;width:30px;height:30px;border-radius:50%;border:0;background:rgba(0,0,0,.6);color:#fff;font-size:17px;line-height:1}
+.photo.padd{min-height:0;aspect-ratio:1;display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:700}
+.photo.padd svg{width:26px;height:26px}
+.f .btn svg{width:20px;height:20px}
 .tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .tile{display:flex;flex-direction:column;gap:6px;align-items:flex-start;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:14px;min-height:104px}
 .tile svg{width:28px;height:28px;color:var(--accent)}
@@ -352,7 +359,7 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script src="firebase-config.js?v=1"></script>
-<script src="cloud.js?v=8"></script>
+<script src="cloud.js?v=9"></script>
 <script>
 (() => {
 // 試作のダミーデータは 11/25 の想定。本物のCSVを取り込んだら、本当の今日の日付で動く（useRealDates）
@@ -365,6 +372,8 @@ const kg = n => (Math.round(n * 10) / 10).toLocaleString('ja-JP', {minimumFracti
 const now = () => { const d = new Date(); return `${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`; };
 
 const I = {
+  pin:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="10" r="2.5"/></svg>',
+  camera:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/></svg>',
   home:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></svg>',
   list:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>',
   rec:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>',
@@ -842,12 +851,48 @@ function dRecords(){
   <div class="tiles">
     ${canRollcall() ? `<button class="tile" data-act="rcnew">${I.check}<b>点呼をとる</b><span>運行管理者・補助者が記録</span></button>` : ''}
     <button class="tile" data-act="form" data-kind="給油">${I.fuel}<b>給油</b><span>燃費は自動で計算</span></button>
-    <button class="tile" data-act="form" data-kind="報告">${I.warn}<b>事故・ヒヤリ報告</b><span>写真つきで送る</span></button>
+    <button class="tile" data-act="form" data-kind="報告">${I.warn}<b>トラブル報告</b><span>現在地・写真つきで送る</span></button>
     <button class="tile" data-act="maint" ${due?'style="border-color:var(--bad)"':''}>${I.oil}<b>点検・整備</b>${due ? `<span class="pill p-bad">期限が来ている ${due}件</span>` : '<span>オイル・バッテリー・タイヤなど</span>'}</button>
     ${canStamp('rollcalls') || canStamp('maint') ? (n => `<button class="tile" data-act="stamplist" ${n ? 'style="border-color:#C8302A"' : ''}><span class="seal" aria-hidden="true" style="width:26px;height:38px"><span class="seal-in" style="font-size:10px">確認</span></span><b>確認印</b>${n ? `<span class="pill p-new">未確認 ${n}件</span>` : '<span>点呼・点検の記録を確認する</span>'}</button>`)((canStamp('rollcalls') ? stampable('rollcalls').length : 0) + (canStamp('maint') ? stampable('maint').length : 0)) : ''}
   </div>
   <div class="section-t">最近の記録</div>
   <div class="card" style="padding:4px 14px">${mine.map(m=>`<div class="log"><span><b>${esc(m.a)}</b><br><span class="k">${esc(m.b)}</span></span><span class="k" style="text-align:right">${esc(m.t.slice(5).replace('-','/'))}</span></div>`).join('') || '<div class="log">まだありません</div>'}</div>`;
+}
+/* ---------- トラブル報告：現在地と写真（最大10枚） ---------- */
+const MAX_PHOTOS = 10;
+const mapsAt = (lat, lng) => `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
+function photoPicker(ps){
+  return `<div class="f">写真 <small>最大${MAX_PHOTOS}枚（いま${ps.length}枚）</small>
+    <div class="pgrid">
+      ${ps.map((u, i) => `<div class="pthumb"><img src="${u}" alt="写真${i+1}"><button type="button" data-act="rpdel" data-i="${i}" aria-label="写真${i+1}を消す">×</button></div>`).join('')}
+      ${ps.length < MAX_PHOTOS ? `<label class="photo padd" style="position:relative">${I.camera}<span>${ps.length ? 'もう1枚追加' : '写真を撮る・選ぶ'}</span><input id="rp-photo" type="file" accept="image/*" multiple></label>` : ''}
+    </div></div>`;
+}
+// 国土の住所の並び（府県→市→町→番地）に直す。うまく取れないときは空
+function jpAddr(j){
+  const a = j?.address || {};
+  const parts = [a.province || a.state, a.county, a.city || a.town || a.village, a.city_district, a.suburb, a.quarter, a.neighbourhood, a.road && !a.neighbourhood ? a.road : '', a.house_number].filter(Boolean);
+  return parts.filter((x, i) => x !== parts[i-1]).join('');
+}
+function markHere(){
+  const f = S.d.form;
+  if (!navigator.geolocation){ toast('この端末では現在地が使えません。場所を手で入れてください'); return; }
+  f.locating = true; render();
+  navigator.geolocation.getCurrentPosition(async pos => {
+    const {latitude, longitude, accuracy} = pos.coords;
+    f.lat = +latitude.toFixed(6); f.lng = +longitude.toFixed(6); f.acc = Math.round(accuracy);
+    let addr = '';
+    try {
+      const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${f.lat}&lon=${f.lng}&zoom=18&accept-language=ja`);
+      if (r.ok) addr = jpAddr(await r.json());
+    } catch (e) {}
+    f.place = addr || `緯度 ${f.lat}・経度 ${f.lng}`; f.locating = false;
+    if (S.d.form === f) render();
+    toast(addr ? '現在地の住所を入れました' : '住所に直せなかったので、緯度・経度を入れました（地図で見られます）');
+  }, err => {
+    f.locating = false; if (S.d.form === f) render();
+    toast(err.code === 1 ? '位置情報が許可されていません。iPhoneの「設定」→「プライバシーとセキュリティ」→「位置情報サービス」で、Safari（ブラウザ）を「使用中のみ」にしてください' : '現在地を取れませんでした。少し待ってもう一度押してください');
+  }, {enableHighAccuracy:true, timeout:15000, maximumAge:0});
 }
 function dForm(kind){
   const me = drv(S.me), v = S.vehicles.find(x=>x.no===me.vehicle) || {no:'', meter:0}, f = S.d.form;
@@ -865,9 +910,13 @@ function dForm(kind){
   if (kind === '報告'){
     return `
     <label class="f">種類${opt('type',['事故','ヒヤリハット','トラブル'])}</label>
-    <label class="f">場所 <input class="inp" id="f-place" placeholder="例 港区見本町 交差点" value="${esc(f.place??'')}"></label>
+    <div class="f">場所
+      <button type="button" class="btn ${f.lat ? '' : 'primary'} block" data-act="markhere" ${f.locating ? 'disabled' : ''}>${I.pin}${f.locating ? '現在地を調べています…' : f.lat ? '現在地をマークし直す' : '現在地をマーク'}</button>
+      <input class="inp" id="f-place" placeholder="ボタンを押すと住所が入ります（手で直せます）" value="${esc(f.place??'')}" aria-label="場所">
+      ${f.lat ? `<a class="k" href="${mapsAt(f.lat, f.lng)}" target="_blank" rel="noopener">地図で位置を見る（誤差 約${f.acc ?? '?'}m）</a>` : ''}
+    </div>
     <label class="f">何があったか <textarea class="inp" id="f-body" placeholder="例 バック時に電柱と接触しそうになった">${esc(f.body??'')}</textarea></label>
-    <label class="f">写真 <span class="photo" style="position:relative">${f.photo ? `<img src="${f.photo}" alt="報告の写真">` : `<span>タップして写真を撮る・選ぶ</span>`}<input id="photo-in" type="file" accept="image/*" capture="environment"></span></label>
+    ${photoPicker(f.photos || [])}
     <div class="fixbar"><button class="btn primary block" data-act="save" data-kind="報告">送信する</button></div>`;
   }
   return `
@@ -966,7 +1015,7 @@ function renderDriver(){
   let title, body, back = false;
   if (sc?.type === 'stop'){ title = '届け先'; body = dStopDetail(sc.key); back = true; }
   else if (sc?.type === 'complete'){ title = '配達完了の報告'; body = dComplete(sc.key); back = true; }
-  else if (sc?.type === 'form'){ title = {出庫:'出庫点呼',帰庫:'帰庫点呼',給油:'給油の記録',報告:'事故・ヒヤリ報告'}[sc.kind]; body = dForm(sc.kind); back = true; }
+  else if (sc?.type === 'form'){ title = {出庫:'出庫点呼',帰庫:'帰庫点呼',給油:'給油の記録',報告:'トラブル報告'}[sc.kind]; body = dForm(sc.kind); back = true; }
   else if (sc?.type === 'maint'){ title = '点検・整備'; body = dMaint(); back = true; }
   else if (sc?.type === 'stamp'){ title = '確認印'; body = dStamp(); back = true; }
   else if (sc?.type === 'rc'){ title = '点呼の記録'; body = rcForm() + `<div class="fixbar"><button class="btn primary block" data-act="rcsave">点呼を記録する</button></div>`; back = true; }
@@ -1156,15 +1205,15 @@ function aRecords(){
     <div class="tblwrap"><table><thead><tr><th>日時</th><th>ドライバー</th><th>車両</th><th>内容</th><th class="num">ODOメーター</th><th>結果・メモ</th><th>確認印</th></tr></thead>
     <tbody>${mts.map(r => `<tr><td>${esc(span2y ? r.date.slice(0,10).replace(/-/g,'/') : ymd(r.date))}</td><td>${name(r.driver)}</td><td>${esc(r.vehicle)}</td><td>${esc(maintName(r))}</td><td class="num">${r.meter ? Number(r.meter).toLocaleString() + ' km' : ''}</td><td style="white-space:normal">${r.result === '要対応' ? '<span class="pill p-warn">要対応</span> ' : (r.meter ? '' : '良好 ')}${esc(r.memo || '')}</td><td>${stampCell('maint', r)}</td></tr>`).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted)">この期間の記録はありません</td></tr>'}</tbody></table></div>`;
   } else {
-    body = `<div class="tblwrap"><table><thead><tr><th>日時</th><th>ドライバー</th><th>種類</th><th>場所</th><th>内容</th></tr></thead>
-    <tbody>${rps.map(r => `<tr><td>${esc(ymd(r.date))}</td><td>${name(r.driver)}</td><td>${r.type === '事故' ? '<span class="pill p-bad">事故</span>' : esc(r.type)}</td><td>${esc(r.place)}</td><td style="white-space:normal">${esc(r.body)}</td></tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:var(--muted)">この期間の報告はありません</td></tr>'}</tbody></table></div>`;
+    body = `<div class="tblwrap"><table><thead><tr><th>日時</th><th>ドライバー</th><th>種類</th><th>場所</th><th>内容</th><th>写真</th></tr></thead>
+    <tbody>${rps.map(r => `<tr><td>${esc(ymd(r.date))}</td><td>${name(r.driver)}</td><td>${r.type === '事故' ? '<span class="pill p-bad">事故</span>' : esc(r.type)}</td><td style="white-space:normal;min-width:10em">${esc(r.place)}${r.lat ? `<span class="sub"><a href="${mapsAt(r.lat, r.lng)}" target="_blank" rel="noopener">地図で見る</a></span>` : ''}</td><td style="white-space:normal">${esc(r.body)}</td><td>${r.photoIds?.length && CL() ? `<span class="row" style="gap:4px;flex-wrap:wrap;max-width:200px">${r.photoIds.map((id, i) => `<button class="mini" data-cact="photo" data-id="${esc(id)}">${i+1}</button>`).join('')}</span>` : r.photoCount ? `${r.photoCount}枚` : ''}</td></tr>`).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--muted)">この期間の報告はありません</td></tr>'}</tbody></table></div>`;
   }
   return `<div class="row between" style="flex-wrap:wrap;gap:10px"><h2>点呼・給油・報告・点検</h2><span class="k">${esc(from.slice(5).replace('-','/'))}〜${esc(TODAY.slice(5).replace('-','/'))}（1ヶ月分）</span></div>
   <div class="row between" style="flex-wrap:wrap;gap:10px">
     <div class="chips" role="group" aria-label="記録の種類">
       <button class="chip" aria-pressed="${tab==='rollcall'}" data-act="rectab" data-t="rollcall">点呼${newPill('rollcall')}</button>
       <button class="chip" aria-pressed="${tab==='fuel'}" data-act="rectab" data-t="fuel">給油${newPill('fuel')}</button>
-      <button class="chip" aria-pressed="${tab==='report'}" data-act="rectab" data-t="report">事故・ヒヤリ報告${newPill('report')}</button>
+      <button class="chip" aria-pressed="${tab==='report'}" data-act="rectab" data-t="report">トラブル報告${newPill('report')}</button>
       <button class="chip" aria-pressed="${tab==='maint'}" data-act="rectab" data-t="maint">点検・整備${dueAll ? ` <span class="pill p-bad" style="padding:1px 7px">期限 ${dueAll}</span>` : ''}${newPill('maint')}</button>
     </div>
     <label class="k">ドライバー <select id="rec-driver" class="inp" style="width:auto;padding:6px 10px;font-size:14px"><option value="all">全員</option>${S.drivers.map(d => `<option value="${d.id}" ${who===d.id?'selected':''}>${esc(d.name)}</option>`).join('')}</select></label>
@@ -1309,6 +1358,8 @@ function bindInputs(){
   const meNow = S.view === 'admin' ? 'admin' : S.me;
   document.querySelector('.chat-list')?.addEventListener('pointerdown', () => readChat(meNow));
   if (ci2){ ci2.onfocus = () => readChat(meNow); ci2.oninput = () => S.chatDraft = ci2.value; ci2.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); sendChat(ci2.value); } }; }
+  const rpp = document.getElementById('rp-photo'); if (rpp) rpp.onchange = () => { const ps = S.d.form.photos || (S.d.form.photos = []), fs = [...rpp.files], room = MAX_PHOTOS - ps.length;
+    fs.slice(0, room).forEach(f => ps.push(URL.createObjectURL(f))); if (fs.length > room) toast(`写真は${MAX_PHOTOS}枚までです（${fs.length - room}枚は入れていません）`); render(); };
   const rph = document.getElementById('rc-photo'); if (rph) rph.onchange = () => { const f = rph.files[0]; if (!f || !S.rc) return; S.rc.photo = URL.createObjectURL(f); render(); };
   const ph = document.getElementById('photo-in'); if (ph) ph.onchange = () => { const f = ph.files[0]; if (!f) return; S.d.form.photo = URL.createObjectURL(f); render(); };
   ['meter','liters','alc','place','body','time','memo'].forEach(n => { const el = document.getElementById('f-'+n); if (el) el.oninput = () => {
@@ -1425,7 +1476,7 @@ app.addEventListener('click', e => {
   }
   else if (a === 'undo'){ const ch = S.items.filter(it => stopKey(it) === b.dataset.key); ch.forEach(it => { it.status = '配送中'; it.doneAt = ''; }); if (CL()) Cloud.updateItems(ch, ['status','doneAt']); toast('完了を取り消しました'); }
   else if (a === 'back'){ goBack(); }
-  else if (a === 'form'){ S.d.form = b.dataset.kind==='報告' ? {type:'ヒヤリハット'} : {health:'良好', check:'良好'}; if (b.dataset.kind === '出庫'){ const lb = lastBack(drv(S.me).vehicle); if (lb?.meter) S.d.form.meter = Number(lb.meter); } S.d.screen = {type:'form', kind:b.dataset.kind}; }
+  else if (a === 'form'){ S.d.form = b.dataset.kind==='報告' ? {type:'トラブル', photos:[]} : {health:'良好', check:'良好'}; if (b.dataset.kind === '出庫'){ const lb = lastBack(drv(S.me).vehicle); if (lb?.meter) S.d.form.meter = Number(lb.meter); } S.d.screen = {type:'form', kind:b.dataset.kind}; }
   else if (a === 'opt'){ S.d.form[b.dataset.name] = b.dataset.val; }
   else if (a === 'maint'){ S.d.screen = {type:'maint'}; S.d.form = {}; }
   else if (a === 'mhist'){ S.d.screen = {type:'mhist'}; S.d.mfilter = 'all'; }
@@ -1445,7 +1496,9 @@ app.addEventListener('click', e => {
     if (k === '給油'){ const last = S.fuels.filter(r=>r.vehicle===me.vehicle).sort((x,y)=>y.date.localeCompare(x.date))[0]; const prev = last ? last.meter : (S.vehicles.find(v=>v.no===me.vehicle)?.meter ?? 0);
       if (!f.meter || !f.liters || f.meter <= prev){ toast('メーターと給油量を入れてください（メーターは前回より大きい数）'); return; }
       const rec = {date:stamp, driver:S.me, vehicle:me.vehicle, meter:f.meter, prev, liters:f.liters}; S.fuels.unshift(rec); if (CL()) Cloud.addRecord('fuels', rec); toast(`給油を記録しました（${((f.meter-prev)/f.liters).toFixed(2)} km/L）`); }
-    else if (k === '報告'){ if (!f.body){ toast('何があったかを書いてください'); return; } const rec = {date:stamp, driver:S.me, type:f.type, place:f.place||'', body:f.body}; S.reports.unshift(rec); if (CL()) Cloud.addRecord('reports', rec); toast(CL() ? '報告を送信しました' : '報告を送信しました（試作なので管理画面にだけ出ます）'); }
+    else if (k === '報告'){ if (!f.body){ toast('何があったかを書いてください'); return; } if (f.locating){ toast('現在地を調べています。少し待ってください'); return; }
+      const rec = {date:stamp, driver:S.me, type:f.type, place:f.place||'', body:f.body, ...(f.lat ? {lat:f.lat, lng:f.lng, acc:f.acc ?? null} : {}), photoCount:(f.photos||[]).length};
+      if (CL() && f.photos?.length) rec.photoIds = f.photos.map(u => Cloud.savePhoto(u, {date:stamp, driver:S.me, kind:'report'})); S.reports.unshift(rec); if (CL()) Cloud.addRecord('reports', rec); toast(CL() ? '報告を送信しました' : '報告を送信しました（試作なので管理画面にだけ出ます）'); }
     else { if (!f.photo){ toast('アルコール検知器の写真を撮ってください'); return; } const rec = {date:stamp, driver:S.me, vehicle:me.vehicle, kind:k, alc:'', alcPhoto:true, health:f.health, check:k==='出庫'?f.check:'', meter:f.meter||''}; if (CL()) rec.photoId = Cloud.savePhoto(f.photo, {date:stamp, driver:S.me, kind:'alc'}); S.rollcalls.unshift(rec); if (CL()) Cloud.addRecord('rollcalls', rec); toast(`${k}点呼を記録しました`); }
     S.d.screen = null; S.d.form = {};
   }
@@ -1459,6 +1512,8 @@ app.addEventListener('click', e => {
   else if (a === 'unstamp'){ doStamp(b.dataset.coll, [b.dataset.id], false); }
   else if (a === 'stampall'){ doStamp(b.dataset.coll, b.dataset.ids.split(','), true); }
   else if (a === 'stamplist'){ S.d.screen = {type:'stamp'}; }
+  else if (a === 'markhere'){ markHere(); return; }
+  else if (a === 'rpdel'){ S.d.form.photos?.splice(Number(b.dataset.i), 1); }
   else if (a === 'rcnew'){ S.rc = rcBlank(); S.d.screen = {type:'rc'}; }
   else if (a === 'rcopen'){ S.rc = S.rc || rcBlank(); S.a.rcOpen = true; }
   else if (a === 'rcclose'){ S.a.rcOpen = false; }

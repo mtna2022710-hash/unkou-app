@@ -214,7 +214,7 @@ C.stamp = (coll, ids, st) => {
   }
 };
 
-// アルコール検知器の写真：縮めてから、データベースに1枚ずつ保存する（写真の置き場所は有料プランが要るため）
+// 写真（アルコール検知器・トラブル報告）：縮めてから、データベースに1枚ずつ保存する（写真の置き場所は有料プランが要るため）
 C.savePhoto = (url, meta) => {
   const ref = db.collection('photos').doc();
   const img = new Image();
@@ -236,7 +236,7 @@ function showPhoto(id) {
   o.innerHTML = '<div class="k">読み込み中…</div>';
   db.collection('photos').doc(id).get().then(s => {
     if (!o.isConnected) return;
-    o.innerHTML = s.exists ? `<img src="${s.data().data}" alt="アルコール検知器の写真"><div class="cap">${esc(s.data().date || '')}・タップで閉じる</div>` : '<div class="k">写真がまだ届いていません（撮った人のスマホが電波につながると届きます）</div>';
+    o.innerHTML = s.exists ? `<img src="${s.data().data}" alt="${s.data().kind === 'report' ? 'トラブル報告の写真' : 'アルコール検知器の写真'}"><div class="cap">${esc(s.data().date || '')}・タップで閉じる</div>` : '<div class="k">写真がまだ届いていません（撮った人のスマホが電波につながると届きます）</div>';
   }, e => { o.innerHTML = `<div class="k">${esc(errText(e))}</div>`; });
 }
 
