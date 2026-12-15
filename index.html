@@ -358,6 +358,7 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+<script src="maps-config.js?v=1"></script>
 <script src="firebase-config.js?v=1"></script>
 <script src="cloud.js?v=9"></script>
 <script>
@@ -874,6 +875,32 @@ function jpAddr(j){
   const parts = [a.province || a.state, a.county, a.city || a.town || a.village, a.city_district, a.suburb, a.quarter, a.neighbourhood, a.road && !a.neighbourhood ? a.road : '', a.house_number].filter(Boolean);
   return parts.filter((x, i) => x !== parts[i-1]).join('');
 }
+// Googleマップの住所変換。ボタンを押したときだけ読み込む（キーがないときは使わない）
+let gmapsP = null;
+function loadGmaps(){
+  if (window.google?.maps?.Geocoder) return Promise.resolve();
+  if (!window.GMAPS_KEY) return Promise.reject(new Error('no key'));
+  return gmapsP || (gmapsP = new Promise((ok, ng) => {
+    window.__gmapsReady = () => ok();
+    const sc = document.createElement('script');
+    sc.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(window.GMAPS_KEY)}&language=ja&region=JP&loading=async&callback=__gmapsReady`;
+    sc.async = true; sc.onerror = () => { gmapsP = null; ng(new Error('load')); };
+    document.head.appendChild(sc);
+  }));
+}
+// 「日本、〒530-0001 大阪府…３丁目１−１」→「大阪府…3丁目1-1」
+const tidyAddr = t => String(t || '').replace(/^日本、?\s*/, '').replace(/〒?\s*\d{3}[-－]\d{4}\s*/, '')
+  .replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/(\d)[−－‐](?=\d)/g, '$1-').trim();
+async function googleAddr(lat, lng){
+  await loadGmaps();
+  const {results} = await new google.maps.Geocoder().geocode({location:{lat, lng}, language:'ja', region:'JP'});
+  const best = results.find(r => r.types.some(t => ['street_address','premise','subpremise'].includes(t))) || results[0];
+  return best ? tidyAddr(best.formatted_address) : '';
+}
+async function osmAddr(lat, lng){
+  const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=18&accept-language=ja`);
+  return r.ok ? jpAddr(await r.json()) : '';
+}
 function markHere(){
   const f = S.d.form;
   if (!navigator.geolocation){ toast('この端末では現在地が使えません。場所を手で入れてください'); return; }
@@ -881,11 +908,10 @@ function markHere(){
   navigator.geolocation.getCurrentPosition(async pos => {
     const {latitude, longitude, accuracy} = pos.coords;
     f.lat = +latitude.toFixed(6); f.lng = +longitude.toFixed(6); f.acc = Math.round(accuracy);
+    // Googleマップで住所に直す。キーがない・失敗したときは OpenStreetMap、それもだめなら緯度経度
     let addr = '';
-    try {
-      const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${f.lat}&lon=${f.lng}&zoom=18&accept-language=ja`);
-      if (r.ok) addr = jpAddr(await r.json());
-    } catch (e) {}
+    try { addr = await googleAddr(f.lat, f.lng); } catch (e) {}
+    if (!addr) { try { addr = await osmAddr(f.lat, f.lng); } catch (e) {} }
     f.place = addr || `緯度 ${f.lat}・経度 ${f.lng}`; f.locating = false;
     if (S.d.form === f) render();
     toast(addr ? '現在地の住所を入れました' : '住所に直せなかったので、緯度・経度を入れました（地図で見られます）');
