@@ -601,15 +601,13 @@ function toast(msg){ const t = document.getElementById('toast'); t.textContent =
 /* =================== ドライバー画面 =================== */
 function dHome(){
   const me = drv(S.me), p = progress(TODAY, S.me);
-  const rc = S.rollcalls.filter(r => r.driver === S.me && r.date.startsWith(TODAY));
-  const out = rc.find(r=>r.kind==='出庫'), back = rc.find(r=>r.kind==='帰庫');
+  // 出庫点呼・帰庫点呼はドライバー画面から外した（2026-12-15）
   const lic = licenseState(me);
   return `
   ${lic==='expired' ? `<div class="alert">${I.warn}<div>免許証の有効期限が切れています（${esc(me.license.replace(/-/g,'/'))}）。管理者に連絡してください。</div></div>` : ''}
   ${maintAlerts(me.vehicle)}
   <div class="card stack">
-    <div class="row between"><span class="k">${fmtDate(TODAY)}　車両 ${esc(me.vehicle||'未登録')}</span>
-      ${out ? `<span class="pill p-ok">${I.check.replace('<svg','<svg width="14" height="14"')}出庫点呼 ${out.date.slice(11)}</span>` : `<span class="pill p-bad">出庫点呼まだ</span>`}</div>
+    <div class="row between"><span class="k">${fmtDate(TODAY)}　車両 ${esc(me.vehicle||'未登録')}</span></div>
     <div class="row between" style="align-items:flex-end">
       <div><div style="font-size:17px;font-weight:700">今日の配達</div><div class="big">${p.done}<span style="font-size:18px;color:var(--muted)"> / ${p.total}軒</span></div></div>
       <div style="text-align:right"><div class="k">残りの重さ</div><div style="font-size:22px;font-weight:700">${kg(p.kgLeft)}<small style="font-size:13px;color:var(--muted)"> kg</small></div></div>
@@ -617,7 +615,6 @@ function dHome(){
     <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="${p.total}" aria-valuenow="${p.done}"><i style="width:${p.total? p.done/p.total*100 : 0}%"></i></div>
   </div>
   ${yoizumiCard()}
-  ${!out ? `<button class="btn primary block" data-act="form" data-kind="出庫">${I.out}出庫点呼をする</button>` : ''}
   ${chatBox(S.me)}`;
 }
 // ホーム：点検・整備の期限が来ているものを、記録するまで出し続ける
@@ -782,15 +779,12 @@ function dStamp(){
   ${sec('maint', '点検・整備', r => `<b>${esc(r.date.slice(0,10).replace(/-/g,'/'))} ${name(r.driver)}</b><br><span class="k">${esc(r.vehicle)}・${esc(maintName(r))}・${esc(maintNote(r))}</span>`)}`;
 }
 function dRecords(){
-  const mine = [...S.rollcalls.filter(r=>r.driver===S.me).map(r=>({t:r.date, a:`${r.kind}点呼`, b:`アルコール ${r.alcPhoto?'写真あり':(r.alc||'—')}・${r.health}${r.stamp?'・確認印あり':''}`})),
-                ...S.fuels.filter(r=>r.driver===S.me).map(r=>({t:r.date, a:'給油', b:`${r.liters}L・${(Math.round((r.meter-r.prev)/r.liters*100)/100).toFixed(2)} km/L`})),
+  const mine = [...S.fuels.filter(r=>r.driver===S.me).map(r=>({t:r.date, a:'給油', b:`${r.liters}L・${(Math.round((r.meter-r.prev)/r.liters*100)/100).toFixed(2)} km/L`})),
                 ...S.reports.filter(r=>r.driver===S.me).map(r=>({t:r.date, a:r.type, b:r.place})),
                 ...S.maint.filter(r=>r.driver===S.me).map(r=>({t:r.date, a:maintName(r), b:maintNote(r) + (r.stamp?'・確認印あり':'')}))].sort((x,y)=>y.t.localeCompare(x.t)).slice(0,8);
   const due = maintDue(drv(S.me).vehicle).length;
   return `
   <div class="tiles">
-    <button class="tile" data-act="form" data-kind="出庫">${I.out}<b>出庫点呼</b><span>アルコール・体調・日常点検</span></button>
-    <button class="tile" data-act="form" data-kind="帰庫">${I.out}<b>帰庫点呼</b><span>メーターと体調</span></button>
     <button class="tile" data-act="form" data-kind="給油">${I.fuel}<b>給油</b><span>燃費は自動で計算</span></button>
     <button class="tile" data-act="form" data-kind="報告">${I.warn}<b>事故・ヒヤリ報告</b><span>写真つきで送る</span></button>
     <button class="tile" data-act="maint" ${due?'style="border-color:var(--bad)"':''}>${I.oil}<b>点検・整備</b>${due ? `<span class="pill p-bad">期限が来ている ${due}件</span>` : '<span>オイル・バッテリー・タイヤなど</span>'}</button>
