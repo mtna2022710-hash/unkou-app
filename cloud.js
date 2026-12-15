@@ -1,6 +1,6 @@
 /* Firebase（みんなで共有するデータ置き場）とのやりとり
    ・ログイン（メール＋パスワード）。members/{メール} に登録された人だけ使える
-   ・役割：admin＝管理者 / driver＝ドライバー / shipper＝荷主の事務（配送ボードを見る・配送を手で追加・連絡チャット・CSV取り込み）
+   ・担当（役割）：admin＝管理者 / driver＝ドライバー / shipper＝荷主の事務（配送ボードを見る・配送を手で追加・連絡チャット・CSV取り込み）
    ・共有するもの：配送データ（items）、積み込みの照合（loads）、メンバー（members）、
      点呼（rollcalls）・アルコール検知器の写真（photos）・給油（fuels）・報告（reports）・点検整備（maint）・連絡チャット（chat）
    ・どの記録も1年6ヶ月より古いものは消す（管理者がログインした時に1日1回） */
@@ -13,7 +13,7 @@ const REC_DAYS = 40;      // 点呼・給油・報告を画面に読み込むの
 const CHAT_MAX = 300;     // チャットは新しい300件を読み込む
 const PHOTO_PX = 1024;    // 写真は長い辺を1024pxに縮めて保存（数値が読める大きさ）
 const ROLE = { admin: '管理者', driver: 'ドライバー', shipper: '荷主（事務）' };
-// 役職（役割とは別に付ける。いくつでも）。点呼の確認印は運行管理者・補助者、点検整備の確認印は整備管理者・補助者
+// 役職（担当とは別に付ける。いくつでも）。点呼の確認印は運行管理者・補助者、点検整備の確認印は整備管理者・補助者
 const POSTS = ['運行管理者', '運行管理補助者', '整備管理者', '整備管理補助者'];
 
 let chatReady = false, A = null, db = null, auth = null, unsubs = [], ready = { members: false, items: false }, pendingRender = false;
@@ -120,7 +120,7 @@ function enter() {
     S.drivers.forEach(d => { if (d.vehicle && !S.vehicles.find(v => v.no === d.vehicle)) S.vehicles.push({ no: d.vehicle, meter: 0 }); });
     const mine = C.members.find(m => m.email === C.email);
     if (!mine) { auth.signOut(); return; }                       // 登録を消されたらログアウト
-    if (mine.role !== C.role) { location.reload(); return; }     // 役割が変わったら入り直す
+    if (mine.role !== C.role) { location.reload(); return; }     // 担当が変わったら入り直す
     C.name = mine.name || C.email; C.posts = mine.posts || [];
     if (C.role !== 'driver' && !S.drivers.find(d => d.id === S.me)) S.me = S.drivers[0]?.id || '';
     // 管理者でドライバーも兼ねる人は、スマホで開いたら自分のドライバー画面から始める
@@ -378,8 +378,8 @@ C.membersHTML = function () {
   const f = C.form || (C.form = blank()), rows = C.members;
   const roleSel = (attr, v) => `<select class="inp" ${attr}>${Object.entries(ROLE).map(([k, n]) => `<option value="${k}" ${v === k ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
   return `<h2>従業員・車両</h2>
-  <div class="k">ここに登録した人だけがアプリにログインできます。役割で見られる画面が変わります（荷主（事務）は配送ボードを見る・配送を手で追加・連絡チャット・CSV取り込みだけ）。</div>
-  <div class="tblwrap"><table><thead><tr><th>氏名</th><th>メールアドレス</th><th>役割</th><th>役職</th><th>担当車両</th><th>免許証の有効期限</th><th></th></tr></thead><tbody>
+  <div class="k">ここに登録した人だけがアプリにログインできます。担当で見られる画面が変わります（荷主（事務）は配送ボードを見る・配送を手で追加・連絡チャット・CSV取り込みだけ）。</div>
+  <div class="tblwrap"><table><thead><tr><th>氏名</th><th>メールアドレス</th><th>担当</th><th>役職</th><th>担当車両</th><th>免許証の有効期限</th><th></th></tr></thead><tbody>
   ${rows.map(m => C.edit && C.edit.email === m.email ? `<tr>
       <td><input class="inp" data-ce="name" value="${esc(C.edit.name)}"></td><td>${esc(m.email)}</td>
       <td>${m.email === C.email ? ROLE[m.role] : roleSel('data-ce="role"', C.edit.role)}${(m.email === C.email ? m.role : C.edit.role) === 'admin' ? `<label class="row" style="gap:6px;font-size:13px;margin-top:6px"><input type="checkbox" data-ce="alsoDriver" ${C.edit.alsoDriver ? 'checked' : ''}> ドライバーも兼ねる</label>` : ''}</td>
@@ -396,13 +396,13 @@ C.membersHTML = function () {
     <div class="fgrid">
       <label class="f">メールアドレス <span class="req">必須</span><input class="inp" data-cf="email" type="email" value="${esc(f.email)}" placeholder="例 driver@example.com"></label>
       <label class="f">氏名 <span class="req">必須</span><input class="inp" data-cf="name" value="${esc(f.name)}" placeholder="フルネーム（CSVの担当ドライバー名と同じ書き方）"></label>
-      <label class="f">役割${roleSel('data-cf="role"', f.role)}${f.role === 'admin' ? `<label class="row" style="gap:6px;font-size:13px;margin-top:4px"><input type="checkbox" data-cf="alsoDriver" ${f.alsoDriver ? 'checked' : ''}> ドライバーも兼ねる</label>` : ''}</label>
+      <label class="f">担当${roleSel('data-cf="role"', f.role)}${f.role === 'admin' ? `<label class="row" style="gap:6px;font-size:13px;margin-top:4px"><input type="checkbox" data-cf="alsoDriver" ${f.alsoDriver ? 'checked' : ''}> ドライバーも兼ねる</label>` : ''}</label>
       <div class="f">役職（いくつでも・なしでもOK）${postBoxes('f', f.posts, f.role)}</div>
       <label class="f">担当車両<input class="inp" data-cf="vehicle" value="${esc(f.vehicle)}" placeholder="例 1155"></label>
       <label class="f">免許証の有効期限<input class="inp" data-cf="license" type="date" value="${esc(f.license)}"></label>
       <label class="f">最初のパスワード<input class="inp" data-cf="pw" type="text" autocomplete="off" value="${esc(f.pw)}" placeholder="6文字以上"></label>
     </div>
-    <div class="k">役職がある人は、点呼（運行管理者・補助者）や点検・整備（整備管理者・補助者）の記録に、氏名の電子印で確認印を押せます。<br>パスワードを入れると、ログインもここで作ります（本人に伝えてください）。空のままなら、Firebaseの画面で作ったログインに役割だけ付けます。<br>「外す」とアプリに入れなくなります（ログイン自体を消すときはFirebaseの画面で）。</div>
+    <div class="k">役職がある人は、点呼（運行管理者・補助者）や点検・整備（整備管理者・補助者）の記録に、氏名の電子印で確認印を押せます。<br>パスワードを入れると、ログインもここで作ります（本人に伝えてください）。空のままなら、Firebaseの画面で作ったログインに担当だけ付けます。<br>「外す」とアプリに入れなくなります（ログイン自体を消すときはFirebaseの画面で）。</div>
     <button class="btn primary" style="align-self:flex-start" data-cact="madd" ${C.busy ? 'disabled' : ''}>${C.busy ? '登録中…' : '登録する'}</button>
   </div>`;
 };
