@@ -2,7 +2,7 @@
    ・ログイン（メール＋パスワード）。members/{メール} に登録された人だけ使える
    ・担当（役割）：admin＝管理者 / driver＝ドライバー / shipper＝荷主の事務（配送ボードを見る・配送を手で追加・連絡チャット・CSV取り込み）
    ・共有するもの：配送データ（items）、積み込みの照合（loads）、メンバー（members）、
-     点呼（rollcalls）・アルコール検知器の写真（photos）・給油（fuels）・報告（reports）・点検整備（maint）・日常点検（dailychecks）・連絡チャット（chat）
+     点呼（rollcalls）・アルコール検知器の写真（photos）・給油（fuels）・報告（reports）・整備記録（maint）・日常点検（dailychecks）・連絡チャット（chat）
    ・どの記録も3年より古いものは消す（管理者がログインした時に1日1回） */
 (function () {
 'use strict';
@@ -13,7 +13,7 @@ const REC_DAYS = 40;      // 点呼・給油・報告を画面に読み込むの
 const CHAT_MAX = 300;     // チャットは新しい300件を読み込む
 const PHOTO_PX = 1024;    // 写真は長い辺を1024pxに縮めて保存（数値が読める大きさ）
 const ROLE = { admin: '管理者', driver: 'ドライバー', shipper: '荷主（事務）' };
-// 役職（担当とは別に付ける。いくつでも）。点呼の確認印は運行管理者・補助者、点検整備の確認印は整備管理者・補助者
+// 役職（担当とは別に付ける。いくつでも）。点呼の確認印は運行管理者・補助者、整備記録の確認印は整備管理者・補助者
 const POSTS = ['運行管理者', '運行管理補助者', '整備管理者', '整備管理補助者'];
 
 let chatReady = false, A = null, db = null, auth = null, unsubs = [], ready = { members: false, items: false }, pendingRender = false;
@@ -405,7 +405,7 @@ C.membersHTML = function () {
       <label class="f">免許証の有効期限<input class="inp" data-cf="license" type="date" value="${esc(f.license)}"></label>
       <label class="f">最初のパスワード<input class="inp" data-cf="pw" type="text" autocomplete="off" value="${esc(f.pw)}" placeholder="6文字以上"></label>
     </div>
-    <div class="k">役職がある人は、点呼（運行管理者・補助者）や点検・整備（整備管理者・補助者）の記録に、氏名の電子印で確認印を押せます。<br>パスワードを入れると、ログインもここで作ります（本人に伝えてください）。空のままなら、Firebaseの画面で作ったログインに担当だけ付けます。<br>「外す」とアプリに入れなくなります（ログイン自体を消すときはFirebaseの画面で）。</div>
+    <div class="k">役職がある人は、点呼（運行管理者・補助者）や日常点検（両方）・整備記録（整備管理者・補助者）に、氏名の電子印で確認印を押せます。<br>パスワードを入れると、ログインもここで作ります（本人に伝えてください）。空のままなら、Firebaseの画面で作ったログインに担当だけ付けます。<br>「外す」とアプリに入れなくなります（ログイン自体を消すときはFirebaseの画面で）。</div>
     <button class="btn primary" style="align-self:flex-start" data-cact="madd" ${C.busy ? 'disabled' : ''}>${C.busy ? '登録中…' : '登録する'}</button>
   </div>`;
 };

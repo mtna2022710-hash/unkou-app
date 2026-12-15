@@ -92,8 +92,8 @@ button{cursor:pointer}
 button.alert{border:2px solid var(--bad);width:100%;text-align:left}
 .alert .ma{font-size:19px;line-height:1.35}
 .alert .ma small{display:block;font-size:12px;font-weight:400;line-height:1.3;margin-bottom:4px}
-.stop.mrow{grid-template-columns:minmax(0,1fr) auto}
-.stop.mrow .wt{max-width:46%;display:flex;flex-direction:column;align-items:flex-end}
+.stop.mrow{grid-template-columns:minmax(0,1fr) minmax(92px,34%)}
+.stop.mrow .wt{max-width:none;text-align:right;display:flex;flex-direction:column;align-items:flex-end}
 .stop.mrow .wt .pill{margin-bottom:2px}
 .chips{display:flex;gap:6px;flex-wrap:wrap}
 .chip{border:1px solid var(--line);background:var(--surface);border-radius:99px;padding:7px 14px;font-weight:700;font-size:14px;color:var(--muted)}
@@ -392,7 +392,7 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script src="maps-config.js?v=2"></script>
 <script src="firebase-config.js?v=1"></script>
-<script src="cloud.js?v=11"></script>
+<script src="cloud.js?v=12"></script>
 <script>
 (() => {
 // 試作のダミーデータは 11/25 の想定。本物のCSVを取り込んだら、本当の今日の日付で動く（useRealDates）
@@ -492,17 +492,21 @@ tmr.forEach(([drv,code,dest,site,a1,a2,tel,kind,by,order,its]) => its.forEach(([
   S.fuels = fu.sort((a,b) => b.date.localeCompare(a.date));
 })();
 
-/* ---------- 点検・整備 ----------
+/* ---------- 整備記録 ----------
    オイル交換：12,000kmごと（交換時のODOメーターから数える）
    エレメント交換：オイル交換2回に1回（＝24,000kmごと）。記録はオイル交換の中の「エレメントも交換した」で行う
-   バッテリー点検・タイヤ空気圧点検：1ヶ月に1回、グリスアップ：2ヶ月に1回（前回から期間が過ぎたら、記録するまでアラート） */
+   バッテリー交換：期限は決めず、交換したときに日付とODOメーターを残すだけ（log:true。お知らせは出さない）
+   グリスアップ：2ヶ月に1回（前回から期間が過ぎたら、記録するまでアラート） */
 const MAINT = [
   {k:'oil', name:'オイル交換', alert:'オイル交換！！', km:12000},
   {k:'element', name:'エレメント交換', alert:'エレメント交換', km:24000, inOil:true},  // 一覧には出さず、オイル交換の中で記録する
-  {k:'battery', name:'バッテリー点検', alert:'バッテリー点検', months:1},
-  {k:'tire', name:'タイヤ空気圧点検', alert:'タイヤ空気圧点検', months:1},
+  {k:'batt', name:'バッテリー交換', log:true},
   {k:'grease', name:'グリスアップ', alert:'グリスアップ', months:2},
 ];
+const MAINT_OLD = {battery:'バッテリー点検', tire:'タイヤ空気圧点検'};   // 2026-12-15にやめた項目。前の記録を見るときの名前
+const isSwap = d => !!(d.km || d.log);   // 交換の記録（ODOメーターを入れる）
+const maintCycle = d => d.km ? `${d.km.toLocaleString()}kmごと` : d.months ? `${d.months}ヶ月に1回` : '交換したときに記録';
+const maintLast = st => !st.last ? 'なし' : `${st.last.date.slice(0,10).replace(/-/g,'/')}${st.last.meter ? `・${Number(st.last.meter).toLocaleString()}km` : ''}`;
 const pad2 = n => String(n).padStart(2,'0');
 function addMonths(ds, n){ const d = new Date(ds.slice(0,10) + 'T00:00:00'), day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + n); d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); return `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}`; }
 // その車両の今のメーター（車両台帳・点呼・給油のうち一番大きい数字）
@@ -511,6 +515,11 @@ function curMeter(no){ return Math.max(S.vehicles.find(x => x.no === no)?.meter 
 function lastMaint(no, k){ return S.maint.filter(m => m.vehicle === no && (m.kind === k || (k === 'element' && m.element))).sort((a,b) => b.date.localeCompare(a.date))[0] || null; }
 function maintState(no, def){
   const last = lastMaint(no, def.k);
+  if (def.log){   // 期限なし。前の交換からどれだけ経ったかだけ出す
+    if (!last) return {due:false, last, text:'記録がありません'};
+    const a = last.date, n = (Number(TODAY.slice(0,4)) - Number(a.slice(0,4))) * 12 + Number(TODAY.slice(5,7)) - Number(a.slice(5,7)) - (TODAY.slice(8,10) < a.slice(8,10) ? 1 : 0), y = Math.floor(n / 12), m = n % 12;
+    return {due:false, last, text: n < 1 ? '交換して1ヶ月以内' : `交換して${y ? `${y}年` : ''}${m ? `${m}ヶ月` : ''}`};
+  }
   if (!last) return {due:!CL(), last, text:'記録がありません'};   // 本番は最初の記録を入れるまで出さない
   if (def.km){
     const used = curMeter(no) - Number(last.meter || 0), left = def.km - used;
@@ -526,34 +535,25 @@ function pruneMaint(){ S.maint = S.maint.filter(r => r.date.slice(0,10) >= KEEP_
 const maintDue = no => no ? MAINT.map(d => ({...d, st: maintState(no, d)})).filter(x => x.st.due) : [];
 (function seedMaint(){
   const add = (no, driver, kind, date, back, extra = {}) => S.maint.push({date, vehicle:no, driver, kind, meter: back == null ? null : curMeter(no) - back, result:'良好', memo:'', ...extra});
-  // 1155：オイル交換の時期が過ぎていて、エレメントも2周期目。タイヤ空気圧も1ヶ月を過ぎている
+  // 1155：オイル交換の時期が過ぎていて、エレメントも2周期目。グリスアップも2ヶ月を過ぎている
   add('1155','d1','oil','2026-08-27 15:10', 12350, {element:false});
   add('1155','d1','oil','2026-05-20 15:30', 24400, {element:true});
-  add('1155','d1','battery','2026-11-04 07:00', null);
-  add('1155','d1','tire','2026-10-20 06:50', null);
+  add('1155','d1','batt','2025-03-04 16:00', 98200);
   add('1155','d1','grease','2026-10-01 16:00', null);
   // 1162：すべてOK
   add('1162','d2','oil','2026-10-02 15:00', 5200, {element:true});
-  add('1162','d2','battery','2026-11-18 06:55', null);
-  add('1162','d2','tire','2026-11-18 06:56', null);
+  add('1162','d2','batt','2026-04-18 15:30', 38600);
   add('1162','d2','grease','2026-10-10 16:20', null);
-  // 1170：オイルはあと少し。バッテリー点検とグリスアップが期限切れ
+  // 1170：オイルはあと少し。グリスアップが期限切れ。バッテリー交換の記録はなし
   add('1170','d3','oil','2026-06-18 15:40', 11300, {element:true});
-  add('1170','d3','battery','2026-10-22 07:05', null);
-  add('1170','d3','tire','2026-11-15 07:00', null);
-  add('1170','d3','grease','2026-09-20 16:10', null);
+    add('1170','d3','grease','2026-09-20 16:10', null);
   // それより前の記録（約2年半分のダミー。3年より前は pruneMaint で消える）
   let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  const NOTE = {battery:['液量 少し減り','端子に白い粉→清掃'], tire:['右前 補充','左後 補充','後輪 少し低め→補充'], grease:['']};
   for (const [no, driver] of [['1155','d1'],['1162','d2'],['1170','d3']]){
-    for (const k of ['battery','tire','grease']){
-      const step = k === 'grease' ? 2 : 1;
-      let d = S.maint.filter(r => r.vehicle === no && r.kind === k).map(r => r.date).sort()[0].slice(0,10);
-      for (let i = 0; i < 30 / step; i++){
-        d = addMonths(d, -step);
-        const ng = k !== 'grease' && rnd() < 0.12, n = NOTE[k];
-        S.maint.push({date:`${d} 0${6 + Math.floor(rnd()*3)}:${pad2(Math.floor(rnd()*60))}`, vehicle:no, driver, kind:k, meter:null, result: ng ? '要対応' : '良好', memo: ng ? n[Math.floor(rnd()*n.length)] : ''});
-      }
+    let g = S.maint.filter(r => r.vehicle === no && r.kind === 'grease').map(r => r.date).sort()[0].slice(0,10);
+    for (let i = 0; i < 15; i++){
+      g = addMonths(g, -2);
+      S.maint.push({date:`${g} 0${6 + Math.floor(rnd()*3)}:${pad2(Math.floor(rnd()*60))}`, vehicle:no, driver, kind:'grease', meter:null, result:'良好', memo:''});
     }
     const o = S.maint.filter(r => r.vehicle === no && r.kind === 'oil').sort((a,b) => a.date.localeCompare(b.date))[0];
     let d = o.date.slice(0,10), m = o.meter, el = !o.element;
@@ -660,12 +660,12 @@ function dHome(){
   ${yoizumiCard()}
   ${chatBox(S.me)}`;
 }
-// ホーム：点検・整備の期限が来ているものを、記録するまで出し続ける
+// ホーム：整備の期限が来ているものを、記録するまで出し続ける
 function maintAlerts(no){
   const due = maintDue(no); if (!due.length) return '';
-  return `<button class="alert" data-act="maint" aria-label="点検・整備のお知らせ ${due.length}件。タップして記録">${I.warn}<div style="flex:1;min-width:0">
+  return `<button class="alert" data-act="maint" aria-label="整備の期限のお知らせ ${due.length}件。タップして記録">${I.warn}<div style="flex:1;min-width:0">
     ${due.map(d => `<div class="ma">${esc(d.alert)}<small>${esc(d.st.text)}</small></div>`).join('')}
-    <div style="font-weight:400;font-size:12px;margin-top:4px">車両 ${esc(no)}・タップして「点検・整備」で記録</div></div></button>`;
+    <div style="font-weight:400;font-size:12px;margin-top:4px">車両 ${esc(no)}・タップして整備記録をつける</div></div></button>`;
 }
 // ホーム：今夜積む宵積（明日の納期・送り区分が宵積）の行き先
 function yoizumiCard(){
@@ -783,7 +783,7 @@ function dComplete(key){
   <div class="fixbar"><button id="do-complete" class="btn ok block" data-act="docomplete" data-key="${esc(key)}">${I.check}完了にする</button></div>`;
 }
 /* ---------- 確認印（運行管理者・整備管理者などの役職がある人だけ押せる） ----------
-   点呼 → 運行管理者・運行管理補助者 / 点検・整備 → 整備管理者・整備管理補助者
+   点呼 → 運行管理者・運行管理補助者 / 整備記録 → 整備管理者・整備管理補助者
    日常点検は印が2つ：dcOp＝運行管理者の印（stampOp）、dcMt＝整備管理者の印（stamp） */
 const POSTS = ['運行管理者','運行管理補助者','整備管理者','整備管理補助者'];
 const STAMP_BY = {rollcalls:['運行管理者','運行管理補助者'], maint:['整備管理者','整備管理補助者'], dcOp:['運行管理者','運行管理補助者'], dcMt:['整備管理者','整備管理補助者']};
@@ -824,7 +824,7 @@ function dStamp(){
   return `<div class="k">印には「${esc(Cloud.name)}」（従業員の登録の氏名）が入ります。押した印は、自分の分だけ取り消せます。自分の記録には押せません（ほかの管理者が押します）。</div>
   ${sec('rollcalls', '点呼', r => `<b>${esc(r.date.slice(5).replace('-','/'))} ${name(r.driver)}</b> ${r.kind === '出庫' ? '<span class="pill p-info">出庫</span>' : '<span class="pill p-bad">帰庫</span>'}<br><span class="k">${esc(r.vehicle)}・体調 ${esc(r.health)}${r.kind === '出庫' ? `・点検 ${esc(r.check || '—')}` : ''}${r.meter ? `・${Number(r.meter).toLocaleString()}km` : ''}</span>${r.photoId ? `<br><button class="mini" data-cact="photo" data-id="${esc(r.photoId)}">アルコールの写真を見る</button>` : ''}`)}
   ${['dcOp','dcMt'].map(k => sec(k, k === 'dcOp' ? '日常点検（運行管理者の印）' : '日常点検（整備管理者の印）', r => `<b>${esc(r.date.slice(5).replace('-','/'))} ${name(r.driver)}</b> ${dcPill(r)}<br><span class="k">${esc(r.vehicle)}</span>${dcBad(r)}`)).join('')}
-  ${sec('maint', '点検・整備', r => `<b>${esc(r.date.slice(0,10).replace(/-/g,'/'))} ${name(r.driver)}</b><br><span class="k">${esc(r.vehicle)}・${esc(maintName(r))}・${esc(maintNote(r))}</span>`)}`;
+  ${sec('maint', '整備記録', r => `<b>${esc(r.date.slice(0,10).replace(/-/g,'/'))} ${name(r.driver)}</b><br><span class="k">${esc(r.vehicle)}・${esc(maintName(r))}・${esc(maintNote(r))}</span>`)}`;
 }
 /* ---------- 点呼の記録（運行管理者・運行管理補助者がとる） ----------
    輸送安全規則の記録項目：点呼をした人・受けた運転者・車両・日時・方法・アルコール検知器の使用と酒気帯びの有無・
@@ -986,7 +986,7 @@ function dRecords(){
     <button class="tile" data-act="daily">${I.rec}<b>日常点検</b>${(r => r ? dcPill(r) : '<span class="pill p-warn">今日はまだ</span>')(S.dailychecks.find(r => r.driver === S.me && r.date.startsWith(TODAY)))}${(n => n ? `<span class="pill dcy">※点検時期 ${n}件</span>` : '')(dcDue(drv(S.me)?.vehicle).length)}</button>
     <button class="tile" data-act="form" data-kind="給油">${I.fuel}<b>給油</b><span>燃費は自動で計算</span></button>
     <button class="tile" data-act="form" data-kind="報告">${I.warn}<b>トラブル報告</b><span>現在地・写真つきで送る</span></button>
-    <button class="tile" data-act="maint" ${due?'style="border-color:var(--bad)"':''}>${I.oil}<b>点検・整備</b>${due ? `<span class="pill p-bad">期限が来ている ${due}件</span>` : '<span>オイル・バッテリー・タイヤなど</span>'}</button>
+    <button class="tile" data-act="maint" ${due?'style="border-color:var(--bad)"':''}>${I.oil}<b>整備記録</b>${due ? `<span class="pill p-bad">期限が来ている ${due}件</span>` : '<span>オイル・バッテリー・グリス</span>'}</button>
     ${Object.keys(STAMP_BY).some(canStamp) ? (n => `<button class="tile" data-act="stamplist" ${n ? 'style="border-color:#C8302A"' : ''}><span class="seal" aria-hidden="true" style="width:26px;height:38px"><span class="seal-in" style="font-size:10px">確認</span></span><b>確認印</b>${n ? `<span class="pill p-new">未確認 ${n}件</span>` : '<span>点呼・点検の記録を確認する</span>'}</button>`)(Object.keys(STAMP_BY).reduce((a, k) => a + (canStamp(k) ? stampable(k).length : 0), 0)) : ''}
   </div>
   <div class="section-t">最近の記録</div>
@@ -1108,7 +1108,7 @@ function dForm(kind){
   ${(() => { const lb = kind === '出庫' ? lastBack(me.vehicle) : null; return `<label class="f">${kind}時のメーター（km）${lb ? `<small>前回の帰庫（${esc(lb.date.slice(5,10).replace('-','/'))}）の数値を自動で入れています</small>` : ''}<input class="inp" id="f-meter" inputmode="numeric" placeholder="例 ${v.meter.toLocaleString()}" value="${f.meter??''}"></label>`; })()}
   <div class="fixbar"><button class="btn primary block" data-act="save" data-kind="${kind}">${kind}点呼を記録</button></div>`;
 }
-const maintName = r => r.kind === 'oil' && r.element ? 'オイル＋エレメント交換' : (MAINT.find(d => d.k === r.kind)?.name ?? r.kind);
+const maintName = r => r.kind === 'oil' && r.element ? 'オイル＋エレメント交換' : (MAINT.find(d => d.k === r.kind)?.name ?? MAINT_OLD[r.kind] ?? r.kind);
 const maintNote = r => [r.meter ? `ODO ${Number(r.meter).toLocaleString()} km` : '', r.result && r.result !== '良好' ? r.result : (r.meter ? '' : '良好'), r.memo].filter(Boolean).join('・');
 function dMaint(){
   const no = drv(S.me).vehicle;
@@ -1119,10 +1119,10 @@ function dMaint(){
   ${MAINT_LIST.map(d => { const st = maintState(no, d), el = d.k === 'oil' ? maintState(no, MAINT[1]) : null, due = st.due || el?.due; return `
     <button class="stop mrow" data-act="mform" data-k="${d.k}">
       <span style="min-width:0"><span class="nm">${esc(d.name)}</span>
-        <span class="meta" style="display:block">${d.km ? `${d.km.toLocaleString()}kmごと` : `${d.months}ヶ月に1回`}</span>
-        <span class="meta" style="display:block">前回 ${st.last ? `${fmtDate(st.last.date.slice(0,10))}${st.last.meter ? `・${Number(st.last.meter).toLocaleString()}km` : ''}` : 'なし'}</span>
+        <span class="meta" style="display:block">${maintCycle(d)}</span>
+        <span class="meta" style="display:block">前回 ${maintLast(st)}</span>
         ${el ? `<span class="meta" style="display:block">エレメント（オイル交換2回に1回）：${el.due ? '<b class="bad-t">交換の時期</b>' : esc(el.text)}</span>` : ''}</span>
-      <span class="wt">${due ? `<span class="pill p-bad">${d.km ? '交換！！' : '点検！！'}</span>` : '<span class="pill p-ok">OK</span>'}<small>${esc(st.due || !el?.due ? st.text : 'エレメントの交換時期')}</small></span>
+      <span class="wt">${due ? `<span class="pill p-bad">${d.km ? '交換！！' : '点検！！'}</span>` : d.log ? '' : '<span class="pill p-ok">OK</span>'}<small>${esc(st.due || !el?.due ? st.text : 'エレメントの交換時期')}</small></span>
     </button>`; }).join('')}
   <div class="section-t">この車両の記録（最近の${hist.length}件）</div>
   <div class="card" style="padding:4px 14px">${hist.map(maintLog).join('') || '<div class="log">まだありません</div>'}</div>
@@ -1149,11 +1149,11 @@ function dMaintForm(k){
   const opt = (name, vals) => `<div class="opt" role="group">${vals.map(x=>`<button type="button" aria-pressed="${f[name]===x}" data-act="opt" data-name="${name}" data-val="${esc(x)}">${esc(x)}</button>`).join('')}</div>`;
   const el = maintState(no, MAINT[1]);
   return `
-  <div class="card row between"><span><span class="k">車両</span><br><b>${esc(no)}</b></span><span style="text-align:right"><span class="k">${def.km ? `${def.km.toLocaleString()}kmごと` : `${def.months}ヶ月に1回`}</span><br><b class="${st.due?'bad-t':''}">${esc(st.text)}</b></span></div>
-  ${def.km ? `<label class="f">交換したときのODOメーター（km）<small>今のメーター（${curMeter(no).toLocaleString()} km）を入れています。違うときは直してください</small><input class="inp" id="f-meter" inputmode="numeric" value="${f.meter ?? ''}"></label>`
+  <div class="card row between"><span><span class="k">車両</span><br><b>${esc(no)}</b></span><span style="text-align:right"><span class="k">${maintCycle(def)}</span><br><b class="${st.due?'bad-t':''}">${esc(st.text)}</b></span></div>
+  ${isSwap(def) ? `<label class="f">交換したときのODOメーター（km）<small>今のメーター（${curMeter(no).toLocaleString()} km）を入れています。違うときは直してください</small><input class="inp" id="f-meter" inputmode="numeric" value="${f.meter ?? ''}"></label>`
            : `<label class="f">点検の結果${opt('result', ['良好','要対応'])}</label>`}
   ${k === 'oil' ? `<label class="f">エレメント <small>${el.due ? 'エレメントも交換の時期です（オイル交換2回に1回）' : `エレメントは ${esc(el.text)}`}</small>${opt('element', ['交換した','交換していない'])}</label>` : ''}
-  <label class="f">メモ（任意）<input class="inp" id="f-memo" placeholder="${def.km ? '例 〇〇整備工場で交換' : '例 右前が少し低かったので補充'}" value="${esc(f.memo ?? '')}"></label>
+  <label class="f">メモ（任意）<input class="inp" id="f-memo" placeholder="${isSwap(def) ? '例 〇〇整備工場で交換' : '（あれば）'}" value="${esc(f.memo ?? '')}"></label>
   <div class="fixbar"><button class="btn primary block" data-act="msave" data-k="${k}">${esc(def.name)}を記録</button></div>`;
 }
 // 照合：受注番号ごとに行を並べ、ラベルで読んだ入数の合計と伝票の数量を比べる
@@ -1196,10 +1196,10 @@ function renderDriver(){
   else if (sc?.type === 'complete'){ title = '配達完了の報告'; body = dComplete(sc.key); back = true; }
   else if (sc?.type === 'form'){ title = {出庫:'出庫点呼',帰庫:'帰庫点呼',給油:'給油の記録',報告:'トラブル報告'}[sc.kind]; body = dForm(sc.kind); back = true; }
   else if (sc?.type === 'daily' && S.dc?.me === S.me){ title = '日常点検'; body = dDaily(); back = true; }
-  else if (sc?.type === 'maint'){ title = '点検・整備'; body = dMaint(); back = true; }
+  else if (sc?.type === 'maint'){ title = '整備記録'; body = dMaint(); back = true; }
   else if (sc?.type === 'stamp'){ title = '確認印'; body = dStamp(); back = true; }
   else if (sc?.type === 'rc'){ title = '点呼の記録'; body = rcForm() + `<div class="fixbar"><button class="btn primary block" data-act="rcsave">点呼を記録する</button></div>`; back = true; }
-  else if (sc?.type === 'mhist'){ title = '点検・整備の記録（3年分）'; body = dMaintHist(); back = true; }
+  else if (sc?.type === 'mhist'){ title = '整備記録（3年分）'; body = dMaintHist(); back = true; }
   else if (sc?.type === 'mform'){ title = MAINT.find(d => d.k === sc.k).name; body = dMaintForm(sc.k); back = true; }
   else if (S.d.tab === 'stops'){ title = `${fmtDate(TODAY)} 配達リスト`; body = dStops(); }
   else if (S.d.tab === 'records'){ title = '記録'; body = dRecords(); }
@@ -1239,7 +1239,7 @@ function aBoard(){
         <div class="row between"><span style="font-size:22px;font-weight:700">${p.done}<span class="k"> / ${p.total}軒</span></span><span class="k">残り ${kg(p.kgLeft)}kg</span></div>
         <div class="bar"><i style="width:${p.total?p.done/p.total*100:0}%"></i></div>
         ${lic==='expired'?`<span class="pill p-bad">免許期限切れ ${esc(d.license.replace(/-/g,'/'))}</span>`:lic==='soon'?`<span class="pill p-warn">免許期限まもなく</span>`:''}
-        ${maintDue(d.vehicle).length ? `<span class="pill p-bad" style="align-self:flex-start">点検・整備 ${maintDue(d.vehicle).map(x => x.name).join('・')}</span>` : ''}
+        ${maintDue(d.vehicle).length ? `<span class="pill p-bad" style="align-self:flex-start">整備の期限 ${maintDue(d.vehicle).map(x => x.name).join('・')}</span>` : ''}
       </div>`; }).join('')}
     <button class="dcard" style="text-align:left;${S.a.driver==='none'?'border-color:var(--accent)':''}" data-act="afilter" data-id="none">
       <b>未割り当て</b><span style="font-size:22px;font-weight:700;color:${unassigned?'var(--bad)':'var(--ok)'}">${unassigned}<span class="k"> 軒</span></span>
@@ -1383,9 +1383,9 @@ function aRecords(){
   } else if (tab === 'maint'){
     const vs = S.vehicles.filter(v => who === 'all' || drv(who)?.vehicle === v.no);
     const holder = no => S.drivers.find(d => d.vehicle === no);
-    body = `<div class="k">オイル交換 12,000kmごと（エレメントはオイル交換2回に1回、オイル交換の記録で一緒に入力）・バッテリー点検と空気圧点検 1ヶ月に1回・グリスアップ 2ヶ月に1回。期限が来たら、記録されるまでドライバーのホームにお知らせが出ます。</div>
+    body = `<div class="k">オイル交換 12,000kmごと（エレメントはオイル交換2回に1回、オイル交換の記録で一緒に入力）・グリスアップ 2ヶ月に1回。期限が来たら、記録されるまでドライバーのホームにお知らせが出ます。バッテリー交換は期限なしで、交換したときに記録します。</div>
     <div class="tblwrap"><table><thead><tr><th>車両</th><th class="num">今のメーター</th>${MAINT_LIST.map(d => `<th>${esc(d.name)}</th>`).join('')}</tr></thead>
-    <tbody>${vs.map(v => `<tr><td><b>${esc(v.no)}</b><span class="sub">${esc(holder(v.no)?.name ?? '担当なし')}</span></td><td class="num">${curMeter(v.no).toLocaleString()} km</td>${MAINT_LIST.map(d => { const st = maintState(v.no, d), el = d.k === 'oil' ? maintState(v.no, MAINT[1]) : null; return `<td>${st.due || el?.due ? `<span class="pill p-bad">${d.km ? '交換' : '点検'}が必要</span>` : '<span class="pill p-ok">OK</span>'}<span class="sub">${esc(st.text)}</span><span class="sub">前回 ${st.last ? esc(st.last.date.slice(5,10).replace('-','/')) + (st.last.meter ? `・${Number(st.last.meter).toLocaleString()}km` : '') : 'なし'}</span>${el ? `<span class="sub">エレメント：${el.due ? '<b class="bad-t">交換が必要</b>' : esc(el.text)}</span>` : ''}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>
+    <tbody>${vs.map(v => `<tr><td><b>${esc(v.no)}</b><span class="sub">${esc(holder(v.no)?.name ?? '担当なし')}</span></td><td class="num">${curMeter(v.no).toLocaleString()} km</td>${MAINT_LIST.map(d => { const st = maintState(v.no, d), el = d.k === 'oil' ? maintState(v.no, MAINT[1]) : null; return `<td>${st.due || el?.due ? `<span class="pill p-bad">${d.km ? '交換' : '点検'}が必要</span>` : d.log ? '' : '<span class="pill p-ok">OK</span>'}<span class="sub">${esc(st.text)}</span><span class="sub">前回 ${esc(maintLast(st))}</span>${el ? `<span class="sub">エレメント：${el.due ? '<b class="bad-t">交換が必要</b>' : esc(el.text)}</span>` : ''}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>
     <div class="row between" style="flex-wrap:wrap;gap:8px;margin-top:6px"><span class="section-t" style="margin:0">${span2y ? `過去3年分（${esc(KEEP_FROM.slice(0,10).replace(/-/g,'/'))}〜）` : 'この1ヶ月'}の記録 ${mts.length}件</span>${bulk('maint', mts)}
       <div class="chips" role="group" aria-label="記録の期間"><button class="chip" aria-pressed="${!span2y}" data-act="mspan" data-s="1m">1ヶ月</button><button class="chip" aria-pressed="${span2y}" data-act="mspan" data-s="2y">3年分</button></div></div>
     <div class="tblwrap"><table><thead><tr><th>日時</th><th>ドライバー</th><th>車両</th><th>内容</th><th class="num">ODOメーター</th><th>結果・メモ</th><th>確認印</th></tr></thead>
@@ -1401,7 +1401,7 @@ function aRecords(){
       <button class="chip" aria-pressed="${tab==='daily'}" data-act="rectab" data-t="daily">日常点検${newPill('daily')}</button>
       <button class="chip" aria-pressed="${tab==='fuel'}" data-act="rectab" data-t="fuel">給油${newPill('fuel')}</button>
       <button class="chip" aria-pressed="${tab==='report'}" data-act="rectab" data-t="report">トラブル報告${newPill('report')}</button>
-      <button class="chip" aria-pressed="${tab==='maint'}" data-act="rectab" data-t="maint">点検・整備${dueAll ? ` <span class="pill p-bad" style="padding:1px 7px">期限 ${dueAll}</span>` : ''}${newPill('maint')}</button>
+      <button class="chip" aria-pressed="${tab==='maint'}" data-act="rectab" data-t="maint">整備記録${dueAll ? ` <span class="pill p-bad" style="padding:1px 7px">期限 ${dueAll}</span>` : ''}${newPill('maint')}</button>
     </div>
     <label class="k">ドライバー <select id="rec-driver" class="inp" style="width:auto;padding:6px 10px;font-size:14px"><option value="all">全員</option>${S.drivers.map(d => `<option value="${d.id}" ${who===d.id?'selected':''}>${esc(d.name)}</option>`).join('')}</select></label>
   </div>
@@ -1675,13 +1675,13 @@ app.addEventListener('click', e => {
   else if (a === 'maint'){ S.d.screen = {type:'maint'}; S.d.form = {}; }
   else if (a === 'mhist'){ S.d.screen = {type:'mhist'}; S.d.mfilter = 'all'; }
   else if (a === 'mfilter'){ S.d.mfilter = b.dataset.f; }
-  else if (a === 'mform'){ const k = b.dataset.k, no = drv(S.me).vehicle; S.d.form = {result:'良好', memo:''}; if (MAINT.find(d => d.k === k).km) S.d.form.meter = curMeter(no); if (k === 'oil') S.d.form.element = maintState(no, MAINT[1]).due ? '交換した' : '交換していない'; S.d.screen = {type:'mform', k}; }
+  else if (a === 'mform'){ const k = b.dataset.k, no = drv(S.me).vehicle; S.d.form = {result:'良好', memo:''}; if (isSwap(MAINT.find(d => d.k === k))) S.d.form.meter = curMeter(no); if (k === 'oil') S.d.form.element = maintState(no, MAINT[1]).due ? '交換した' : '交換していない'; S.d.screen = {type:'mform', k}; }
   else if (a === 'msave'){
     const k = b.dataset.k, def = MAINT.find(d => d.k === k), f = S.d.form, no = drv(S.me).vehicle;
-    if (def.km){ const prev = lastMaint(no, k); if (!f.meter || (prev?.meter && f.meter < prev.meter)){ toast(`ODOメーターを入れてください${prev?.meter ? `（前回 ${Number(prev.meter).toLocaleString()}km より大きい数）` : ''}`); return; } }
-    const rec = {date:`${TODAY} ${now()}`, vehicle:no, driver:S.me, kind:k, meter: def.km ? f.meter : null, element: k === 'oil' && f.element === '交換した', result: def.km ? '良好' : (f.result || '良好'), memo:(f.memo || '').trim()};
+    if (isSwap(def)){ const prev = lastMaint(no, k); if (!f.meter || (prev?.meter && f.meter < prev.meter)){ toast(`ODOメーターを入れてください${prev?.meter ? `（前回 ${Number(prev.meter).toLocaleString()}km より大きい数）` : ''}`); return; } }
+    const rec = {date:`${TODAY} ${now()}`, vehicle:no, driver:S.me, kind:k, meter: isSwap(def) ? f.meter : null, element: k === 'oil' && f.element === '交換した', result: isSwap(def) ? '良好' : (f.result || '良好'), memo:(f.memo || '').trim()};
     S.maint.unshift(rec); if (CL()) Cloud.addRecord('maint', rec);
-    const v = S.vehicles.find(x => x.no === no); if (v && def.km && f.meter > v.meter) v.meter = f.meter;
+    const v = S.vehicles.find(x => x.no === no); if (v && isSwap(def) && f.meter > v.meter) v.meter = f.meter;
     toast(`${k === 'oil' && f.element === '交換した' ? 'オイルとエレメントの交換' : def.name}を記録しました`);
     pruneMaint(); S.d.screen = {type:'maint'}; S.d.form = {};
   }
