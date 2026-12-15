@@ -6,11 +6,11 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="apple-mobile-web-app-title" content="前田運送">
+<meta name="apple-mobile-web-app-title" content="前陸運送">
 <meta name="theme-color" content="#15202B">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
-<title>前田運送 運行アプリ</title>
+<title>前陸運送 運行アプリ</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&display=swap">
 <style>
@@ -394,7 +394,7 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script src="maps-config.js?v=2"></script>
 <script src="firebase-config.js?v=1"></script>
-<script src="cloud.js?v=17"></script>
+<script src="cloud.js?v=18"></script>
 <script>
 (() => {
 // 試作のダミーデータは 11/25 の想定。本物のCSVを取り込んだら、本当の今日の日付で動く（useRealDates）
@@ -1501,7 +1501,7 @@ function renderAdmin(){
   const unassigned = stopsOf(S.a.date < TODAY ? TODAY : S.a.date).filter(s=>!s.driver).length;
   const page = {board:aBoard, add:aAdd, chat:()=>`<h2>連絡チャット</h2><div class="k">ドライバーのスマホのホームに出るチャットと同じものです。${isShipper() ? `「荷主様（${esc(Cloud.name)}）」` : '「管理」'}として送信します。</div>${chatBox(chatMe(), true)}`, import:aImport, records:aRecords, master:aMaster}[S.a.page]();
   return `<div class="admin">
-    <nav class="side" aria-label="管理メニュー"><div class="brand">前田運送 運行管理</div>
+    <nav class="side" aria-label="管理メニュー"><div class="brand">前陸運送 運行管理</div>
       <button data-act="apage" data-page="board" ${S.a.page==='board'?'aria-current="page"':''}>配送状況 ${unassigned?`<span class="pill p-bad">${unassigned}</span>`:''}</button>
       ${showP('add') ? `<button data-act="apage" data-page="add" ${S.a.page==='add'?'aria-current="page"':''}>納品追加</button>` : ''}
       ${showP('chat') ? `<button data-act="apage" data-page="chat" ${S.a.page==='chat'?'aria-current="page"':''}>連絡チャット</button>` : ''}

@@ -84,7 +84,7 @@ function rerender() {
 /* ---------- ログイン画面 ---------- */
 function showLogin(msg) {
   screen(`<form class="cl-box" id="cl-login" autocomplete="on">
-    <div class="cl-brand">前田運送 運行アプリ</div>
+    <div class="cl-brand">前陸運送 運行アプリ</div>
     <label class="f">メールアドレス<input class="inp" id="cl-email" type="email" autocomplete="username" inputmode="email" required></label>
     <label class="f">パスワード<input class="inp" id="cl-pw" type="password" autocomplete="current-password" required></label>
     <div class="cl-msg" id="cl-msg" role="alert">${msg ? esc(msg) : ''}</div>
