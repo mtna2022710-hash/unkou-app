@@ -272,7 +272,11 @@ function handleSheet(r) {
   emptyCount = 0; pending = null; stable = 0; partial = 0;
   const key = 'att-' + r.code;
   if (lastKey === key) { if (!$('result').dataset.sticky) setHint('添付用は読み取り済み。次へ'); return; }
+  // 新しい指図書には、受注番号だけのバーコードもある。行が決まらないので、右下のほうを読んでもらう
+  if (r.orderOnly) { if (!$('result').dataset.sticky) setHint('受注番号だけのバーコードです。紙の右下のバーコードを枠に入れてください'); return; }
   if (!r.order) {
+    // 切れ端だけ読めたときに注意を出さないよう、2回続けて同じに読めたときだけ知らせる
+    if (!sheetPend || sheetPend.code !== r.code) { sheetPend = { code: r.code, n: 1, last: null }; return; }
     if (lastBad !== key) { lastBad = key; showSheetBad(r, `このバーコードは添付用の形ではありません（${r.code}）`); }
     return;
   }
@@ -280,6 +284,8 @@ function handleSheet(r) {
   // 読み間違いでないか確かめる（2回続けて同じに読めたら信じる。3回までに確かめられなければバーコードを使う）
   if (!sheetPend || sheetPend.code !== r.code) sheetPend = { code: r.code, n: 0, last: null };
   sheetPend.n++;
+  // 18桁の形は線が細かいので、2回同じに読めてから決める
+  if (r.code.length > 11 && sheetPend.n < 2) { setHint(`添付用 ${r.order} … 確かめています`); return; }
   if (r.printedLine && r.printedLine !== lineOfCode(r) && sheetPend.last !== r.printedLine) {
     sheetPend.last = r.printedLine; r.printedLine = null;
     if (sheetPend.n < 3) { setHint(`添付用 ${r.order} … 行番号を確かめています`); return; }

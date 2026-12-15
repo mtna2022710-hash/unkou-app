@@ -266,7 +266,10 @@ const LabelOCR = (() => {
 
   /* ---------- 添付用シート（バーコード） ----------
      シートの右下に「受注番号 ― 行番号」の印字と、その下に Code39 のバーコード（受注番号9桁＋2桁）がある。
-     バーコードの場所を探してそこだけ読み、真上の印字（行番号）も読む。 */
+     バーコードの場所を探してそこだけ読み、真上の印字（行番号）も読む。
+     作業完了報告つきの指図書は、右下のバーコードが18桁（受注番号9桁＋2桁＋ほかの7桁）。頭の11桁だけを使う。
+     同じ紙に「受注番号だけ（9桁）」のバーコードなどもあるので、形の合うものを優先して選ぶ。 */
+  const SHEET = /^(\d{9})(\d{2})(\d{7})?$/;
   let ZR = null;
   function zxReader() {
     if (ZR || typeof ZXing === 'undefined') return ZR;
@@ -306,10 +309,19 @@ const LabelOCR = (() => {
           seen[nb] = 1; q.push(nb);
         }
       }
-      const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+      let bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+      if (bw >= 20 && !(bw >= bh * 2.5 && cnt >= bw * bh * 0.4)) {
+        // テープや枠線とつながって形がくずれたとき：横に長く続く段だけを取り出す
+        const rows = []; for (let y = y0; y <= y1; y++) { let a = -1, best = [0, 0]; for (let x = x0; x <= x1 + 1; x++) { const on = x <= x1 && mm[y * cw + x]; if (on && a < 0) a = x; if (!on && a >= 0) { if (x - a > best[0]) best = [x - a, a]; a = -1; } } rows.push(best); }
+        let top = -1, pick = null;
+        for (let j = 0; j <= rows.length; j++) { const on = j < rows.length && rows[j][0] >= 20; if (on && top < 0) top = j;
+          if (!on && top >= 0) { if (!pick || j - top > pick[1] - pick[0]) pick = [top, j]; top = -1; } }
+        if (pick) { const part = rows.slice(pick[0], pick[1]), a = Math.min(...part.map(r => r[1])), b = Math.max(...part.map(r => r[1] + r[0]));
+          x0 = a; bw = b - a; y0 += pick[0]; bh = pick[1] - pick[0]; cnt = part.reduce((n, r) => n + r[0], 0); }
+      }
       if (bw >= 20 && bw >= bh * 2.5 && cnt >= bw * bh * 0.4) /* 幅160px以上（小さいものは文字の並び） */ out.push({ x: x0 * C / s, y: y0 * C / s, w: bw * C / s, h: bh * C / s, cnt });
     }
-    return out.sort((a, b) => b.cnt - a.cnt).slice(0, 2);
+    return out.sort((a, b) => b.cnt - a.cnt).slice(0, 3);
   }
   function decodeAt(src, b) {
     const R = zxReader(); if (!R) return null;
@@ -324,6 +336,62 @@ const LabelOCR = (() => {
     }
     return null;
   }
+  // 余白がなくても読める Code39（数字だけ）の読み取り。バーコードのすぐ横にテープや枠線があると、上の部品では読めないため。
+  // 数字はどれも「太い黒2本＋太いすき間1つ」なので、1文字の中で比べて決める。はっきりしない文字があればその線は捨てる。
+  // 何本もの横線で読み、同じ答えが3本以上・次点の3倍以上そろったときだけ使う。
+  const C39 = {};
+  for (const [ch, p] of Object.entries({ 0: 'nnnwwnwnn', 1: 'wnnwnnnnw', 2: 'nnwwnnnnw', 3: 'wnwwnnnnn', 4: 'nnnwwnnnw', 5: 'wnnwwnnnn', 6: 'nnwwwnnnn', 7: 'nnnwnnwnw', 8: 'wnnwnnwnn', 9: 'nnwwnnwnn', '*': 'nwnnwnwnn' })) C39[p] = ch;
+  // ぼやけた細い線をくっきりさせる（まわりの平均との差を強める）
+  function sharpen(v, amount, r) {
+    const n = v.length, acc = new Float32Array(n + 1), out = new Float32Array(n); for (let i = 0; i < n; i++) acc[i + 1] = acc[i] + v[i];
+    for (let i = 0; i < n; i++) { const a = Math.max(0, i - r), b = Math.min(n, i + r + 1); out[i] = v[i] + amount * (v[i] - (acc[b] - acc[a]) / (b - a)); }
+    return out;
+  }
+  function scanLine(v) {
+    // 明るさの並び → 黒と白の境目（まわりの明るさに合わせた線で区切り、境目は小数で求める）
+    const n = v.length, R = 22, edges = []; let on = false;
+    const th = new Float32Array(n);
+    for (let i = 0; i < n; i++) { let lo = 255, hi = 0; for (let j = Math.max(0, i - R); j <= Math.min(n - 1, i + R); j++) { if (v[j] < lo) lo = v[j]; if (v[j] > hi) hi = v[j]; } th[i] = hi - lo < 24 ? lo - 1 : (lo + hi) / 2; }
+    for (let i = 0; i < n; i++) { const d = v[i] < th[i]; if (d !== on) { const a = i ? v[i - 1] - th[i - 1] : 1, b = v[i] - th[i]; edges.push(i - (a !== b ? Math.min(1, Math.max(0, b / (b - a))) : 0)); on = d; } }
+    const w = []; for (let i = 1; i < edges.length; i++) w.push(edges[i] - edges[i - 1]);  // 0番目＝黒
+    const charAt = k => {
+      if (k + 9 > w.length) return null;
+      const e = w.slice(k, k + 9), bars = [0, 2, 4, 6, 8].sort((a, b) => e[b] - e[a]), sp = [1, 3, 5, 7].sort((a, b) => e[b] - e[a]);
+      if (e[bars[1]] < e[bars[2]] * 1.25 || e[sp[0]] < e[sp[1]] * 1.25) return null;
+      const t = Array(9).fill('n'); t[bars[0]] = t[bars[1]] = t[sp[0]] = 'w';
+      const ch = C39[t.join('')]; return ch ? { ch, w: e.reduce((a, b) => a + b, 0) } : null;
+    };
+    for (let k = 0; k + 9 <= w.length; k += 2) {
+      const st = charAt(k); if (!st || st.ch !== '*') continue;
+      let out = '', last = st.w;
+      for (let j = k + 10; ; j += 10) {
+        const c = charAt(j);
+        if (!c || Math.abs(c.w - last) > last * 0.18 || w[j - 1] > c.w * 0.35) { out = ''; break; }
+        if (c.ch === '*') break;
+        out += c.ch; last = c.w;
+      }
+      if (out) return out;
+    }
+    return null;
+  }
+  const SHARP = [1.5, 4, 10];  // くっきりさせる強さ（弱い順に試す）
+  function decodeLines(src, b) {
+    const mx = 24, sx = Math.max(0, b.x - mx), sw = Math.min(src.width - sx, b.w + 2 * mx), sy = Math.max(0, b.y), sh = Math.min(src.height - sy, b.h);
+    const k = Math.min(4, 1500 / sw), c = mk(sw * k, sh);  // 幅をいつも1500pxほどにそろえて、太さの見方を一定にする
+    const ctx = c.getContext('2d');
+    ctx.imageSmoothingQuality = 'high'; ctx.drawImage(src, sx, sy, sw, sh, 0, 0, c.width, c.height);
+    const g = grayOf(c), W = c.width, H = c.height, votes = {};
+    for (const tilt of [0, 0.02, -0.02, 0.04, -0.04, 0.065, -0.065]) {  // 傾き 0〜約4度
+      for (let f = 0.12; f < 0.9; f += 0.08) {
+        const v = new Float32Array(W);
+        for (let x = 0; x < W; x++) { const y = f * H + (x - W / 2) / k * tilt; let sum = 0; for (let d = -2; d <= 2; d++) sum += g[Math.min(H - 1, Math.max(0, Math.round(y + d))) * W + x]; v[x] = sum / 5; }
+        for (const a of SHARP) { const t = scanLine(sharpen(v, a, 4)); if (t) { votes[t] = (votes[t] || 0) + 1; break; } }
+      }
+      const top = Object.entries(votes).sort((x, y) => y[1] - x[1]);
+      if (top[0] && top[0][1] >= 3 && top[0][1] >= 3 * (top[1] ? top[1][1] : 0)) return top[0][0];
+    }
+    return null;
+  }
   // 1枚の画像から添付用シートを読む。バーコードが無ければ null
   async function readSheet(src, debug) {
     try { return await readSheetInner(src, debug); }
@@ -332,11 +400,17 @@ const LabelOCR = (() => {
   async function readSheetInner(src, debug) {
     if (!zxReader()) return null;
     let code = null, box = null;
-    for (const b of findBarcodes(src)) { const t = decodeAt(src, b); if (t) { code = t.replace(/\*/g, '').trim(); box = b; break; } }
+    for (const b of findBarcodes(src)) {
+      const t = decodeAt(src, b) || decodeLines(src, b); if (!t) continue;
+      const v = t.replace(/\*/g, '').trim(), ok = SHEET.test(v);
+      if (ok || !code) { code = v; box = b; }
+      if (ok) break;
+    }
     if (!code) return null;
-    const m = code.match(/^(\d{9})(\d{2})$/);
+    const m = code.match(SHEET);
     const res = { code, order: m ? m[1] : null, suffix: m ? Number(m[2]) : null, printed: '', printedLine: null };
-    if (!m) return res;
+    if (!m) { res.orderOnly = /^\d{9}$/.test(code); return res; }
+    if (m[3]) return res;  // 18桁の形は、真上に行番号の印字がない（行番号はバーコードで決める）
     // バーコードの真上の印字「123456789 ― 3」を読む
     await init();
     const tx = Math.max(0, box.x - box.w * 0.1), ty = Math.max(0, box.y - box.h * 1.9), tw = Math.min(src.width - tx, box.w * 1.15), th = Math.max(4, box.y + box.h * 0.1 - ty);
