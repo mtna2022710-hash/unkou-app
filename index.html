@@ -276,6 +276,8 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 .admin .k{font-size:15px}
 .admin .pill{font-size:14px;padding:4px 11px}
 .admin .chip{font-size:16px;padding:9px 16px}
+.pastdays{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.pastdays .chip,.admin .pastdays .chip{font-size:14px;padding:7px 12px}
 .admin .btn{font-size:17px;min-height:52px}
 .admin .card{padding:18px}
 .admin .dcards{grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px}
@@ -392,7 +394,7 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script src="maps-config.js?v=2"></script>
 <script src="firebase-config.js?v=1"></script>
-<script src="cloud.js?v=15"></script>
+<script src="cloud.js?v=16"></script>
 <script>
 (() => {
 // 試作のダミーデータは 11/25 の想定。本物のCSVを取り込んだら、本当の今日の日付で動く（useRealDates）
@@ -1282,14 +1284,23 @@ function renderDriver(){
 /* =================== 管理画面 =================== */
 // 住所の番地（1-4-2 など）は途中で折り返さない
 const keepNo = h => h.replace(/([0-9０-９]+(?:[-－‐ー−][0-9０-９]+)+)/g, '<span style="white-space:nowrap">$1</span>');
+// 荷主様だけ：過去2週間（昨日〜14日前）のうち、配送があった日のタブ。見るだけ
+const PAST_DAYS = 14;
+function pastDays(){
+  if (!isShipper()) return [];
+  const d = new Date(TODAY + 'T00:00:00'); d.setDate(d.getDate() - PAST_DAYS);
+  const from = `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}`;
+  return [...new Set(S.items.map(i => i.date))].filter(x => x >= from && x < TODAY).sort().reverse();
+}
 function aBoard(){
-  const date = S.a.date;
+  const date = S.a.date, past = date < TODAY, days = pastDays();
   const all = stopsOf(date);
   const shown = S.a.driver==='all' ? all : S.a.driver==='none' ? all.filter(s=>!s.driver) : all.filter(s=>s.driver===S.a.driver);
   const unassigned = all.filter(s=>!s.driver).length;
   return `
   <div class="row between" style="flex-wrap:wrap;gap:10px"><div class="row" style="gap:12px;flex-wrap:wrap"><h2>配送状況</h2><button class="btn primary" style="min-height:38px;padding:6px 14px" data-act="apage" data-page="add">＋ 納品追加</button></div>
     <div class="chips"><button class="chip" aria-pressed="${date===TODAY}" data-act="adate" data-date="${TODAY}">今日 ${fmtDate(TODAY)}</button><button class="chip" aria-pressed="${date===TOMORROW}" data-act="adate" data-date="${TOMORROW}">明日 ${fmtDate(TOMORROW)}</button></div></div>
+  ${isShipper() ? `<div class="pastdays" role="group" aria-label="過去2週間の配送"><span class="k">過去2週間</span>${days.map(x => `<button class="chip" aria-pressed="${date===x}" data-act="adate" data-date="${x}">${fmtDate(x)}</button>`).join('') || '<span class="k">配送の記録はまだありません</span>'}</div>` : ''}
   <div class="dcards">
     ${S.drivers.map(d => { const p = progress(date, d.id), lic = licenseState(d); return `
       <div class="dcard" role="button" tabindex="0" style="${S.a.driver===d.id?'border-color:var(--accent)':''}" data-act="afilter" data-id="${d.id}">
@@ -1309,9 +1320,9 @@ function aBoard(){
   <div class="tblwrap"><table class="board">
     <thead><tr><th>状態</th><th>送り先</th><th>住所</th><th>区分</th><th class="num">品目</th><th class="num">重量</th><th>ドライバー</th></tr></thead>
     <tbody>${shown.map(s=>{ const op = S.a.open?.has(s.key); return `<tr class="brow ${op?'bopened':''}" data-act="bopen" data-key="${esc(s.key)}">
-      <td>${s.done?`<span class="pill p-ok">完了 ${esc(s.doneAt)}</span>`:'<span class="pill p-muted">配送中</span>'}</td>
+      <td>${s.done?`<span class="pill p-ok">完了 ${esc(s.doneAt)}</span>`:`<span class="pill p-muted">${past ? '完了の記録なし' : '配送中'}</span>`}</td>
       <td><button class="bopen" data-act="bopen" data-key="${esc(s.key)}" aria-expanded="${op?'true':'false'}"><span class="caret" aria-hidden="true">▸</span>${esc(s.dest)}</button> ${s.items.some(i=>i.manual)?'<span class="pill p-acc">手入力</span>':''}<span class="sub">${s.area?`${esc(s.area)}・`:''}${s.site?`${esc(s.site)}・`:''}伝票 ${s.orders.length}件</span>
-        ${s.items.some(i=>i.manual) && (!isShipper() || s.items.filter(i=>i.manual).every(i=>i.manualBy===Cloud.email)) ? (S.a.confirmDel===s.key ? `<span class="row" style="gap:6px;margin-top:6px"><button class="mini danger" data-act="delmanual" data-key="${esc(s.key)}">手入力分を削除する</button><button class="mini" data-act="canceldel">やめる</button></span>` : `<button class="mini" style="margin-top:6px" data-act="askdel" data-key="${esc(s.key)}">手入力分を削除</button>`) : ''}</td>
+        ${!past && s.items.some(i=>i.manual) && (!isShipper() || s.items.filter(i=>i.manual).every(i=>i.manualBy===Cloud.email)) ? (S.a.confirmDel===s.key ? `<span class="row" style="gap:6px;margin-top:6px"><button class="mini danger" data-act="delmanual" data-key="${esc(s.key)}">手入力分を削除する</button><button class="mini" data-act="canceldel">やめる</button></span>` : `<button class="mini" style="margin-top:6px" data-act="askdel" data-key="${esc(s.key)}">手入力分を削除</button>`) : ''}</td>
       <td>${keepNo(esc(s.addr1.replace(/^大阪府/,'')))}${s.addr2?`<span class="sub">${esc(s.addr2)}</span>`:''}</td>
       <td>${esc(s.kind)}</td><td class="num">${s.items.length}</td><td class="num">${kg(s.kg)} kg</td>
       <td>${isShipper() ? (s.driver ? esc(drv(s.driver)?.name ?? '') : '<span class="pill p-bad">未割り当て</span>') : `<select class="${s.driver?'':'unassigned'}" data-assign="${esc(s.key)}" aria-label="ドライバー"><option value="">未割り当て</option>${S.drivers.map(d=>`<option value="${d.id}" ${d.id===s.driver?'selected':''}>${esc(d.name)}</option>`).join('')}</select>`}</td>
@@ -1321,7 +1332,7 @@ function aBoard(){
   </table></div>`;
 }
 /* ---------- 親：納品追加 ---------- */
-const blankAdd = () => ({date:S.a.date || TODAY, driver:'', dest:'', addr1:'', addr2:'', tel:'', kind:'納品', site:'', by:'', lines:[{product:'', len:'', qty:'', kg:''}]});
+const blankAdd = () => ({date:S.a.date === TOMORROW ? TOMORROW : TODAY, driver:'', dest:'', addr1:'', addr2:'', tel:'', kind:'納品', site:'', by:'', lines:[{product:'', len:'', qty:'', kg:''}]});
 function aAdd(){
   const f = S.a.add || (S.a.add = blankAdd());
   const inp = (k, label, ph, req, type='text') => `<label class="f">${label}${req?' <span class="req">必須</span>':''}<input class="inp" data-af="${k}" type="${type}" placeholder="${esc(ph)}" value="${esc(f[k])}"></label>`;
@@ -1488,7 +1499,7 @@ const chatFrom = () => isShipper() ? Cloud.email : (S.view === 'admin' || (CL() 
 function renderAdmin(){
   if (isShipper() && !SHIPPER_PAGES.includes(S.a.page)) S.a.page = 'board';
   const showP = p => !CL() || (isShipper() ? SHIPPER_PAGES.includes(p) : true);
-  const unassigned = stopsOf(S.a.date).filter(s=>!s.driver).length;
+  const unassigned = stopsOf(S.a.date < TODAY ? TODAY : S.a.date).filter(s=>!s.driver).length;
   const page = {board:aBoard, add:aAdd, chat:()=>`<h2>連絡チャット</h2><div class="k">ドライバーのスマホのホームに出るチャットと同じものです。${isShipper() ? `「荷主様（${esc(Cloud.name)}）」` : '「管理」'}として送信します。</div>${chatBox(chatMe(), true)}`, import:aImport, records:aRecords, master:aMaster}[S.a.page]();
   return `<div class="admin">
     <nav class="side" aria-label="管理メニュー"><div class="brand">前田運送 運行管理</div>
