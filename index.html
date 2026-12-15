@@ -141,6 +141,7 @@ label.f small{font-weight:400;color:var(--muted)}
 textarea.inp{min-height:96px;font-size:15px}
 .opt{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .opt.three{grid-template-columns:repeat(3,1fr)}
+.rcform{display:flex;flex-direction:column;gap:16px}
 .opt button{border:1px solid var(--line);background:var(--surface);border-radius:10px;padding:12px 6px;font-weight:700}
 .opt button[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
 .calc{display:grid;grid-template-columns:1fr 1fr;gap:8px}
@@ -778,6 +779,60 @@ function dStamp(){
   ${sec('rollcalls', '点呼', r => `<b>${esc(r.date.slice(5).replace('-','/'))} ${name(r.driver)}</b> ${r.kind === '出庫' ? '<span class="pill p-info">出庫</span>' : '<span class="pill p-bad">帰庫</span>'}<br><span class="k">${esc(r.vehicle)}・体調 ${esc(r.health)}${r.kind === '出庫' ? `・点検 ${esc(r.check || '—')}` : ''}${r.meter ? `・${Number(r.meter).toLocaleString()}km` : ''}</span>${r.photoId ? `<br><button class="mini" data-cact="photo" data-id="${esc(r.photoId)}">アルコールの写真を見る</button>` : ''}`)}
   ${sec('maint', '点検・整備', r => `<b>${esc(r.date.slice(0,10).replace(/-/g,'/'))} ${name(r.driver)}</b><br><span class="k">${esc(r.vehicle)}・${esc(maintName(r))}・${esc(maintNote(r))}</span>`)}`;
 }
+/* ---------- 点呼の記録（運行管理者・運行管理補助者がとる） ----------
+   輸送安全規則の記録項目：点呼をした人・受けた運転者・車両・日時・方法・アルコール検知器の使用と酒気帯びの有無・
+   疾病／疲労／睡眠不足などの状況・日常点検（乗務前）・車両／道路／運行の状況（乗務後）・指示事項 */
+const canRollcall = () => canStamp('rollcalls');
+const rcBlank = () => ({driver:'', vehicle:'', kind:'出庫', method:'対面', when:`${TODAY}T${now()}`, alcUsed:'使用', drunk:'', health:'', check:'', meter:'', road:'', instr:'', memo:'', photo:null});
+function rcForm(){
+  const f = S.rc || (S.rc = rcBlank());
+  const opt = (name, vals) => `<div class="opt ${vals.length===3?'three':''}" role="group">${vals.map(x=>`<button type="button" aria-pressed="${f[name]===x}" data-act="rcopt" data-name="${name}" data-val="${esc(x)}">${esc(x)}</button>`).join('')}</div>`;
+  const lb = f.kind === '出庫' && f.vehicle ? lastBack(f.vehicle) : null;
+  const ds = S.drivers.filter(d => !CL() || d.id !== Cloud.email);
+  return `
+  <div class="rcform">
+    <div class="fgrid">
+      <label class="f">運転者 <span class="req">必須</span><select class="inp" data-rf="driver"><option value="">選んでください</option>${ds.map(d=>`<option value="${d.id}" ${f.driver===d.id?'selected':''}>${esc(d.name)}</option>`).join('')}</select></label>
+      <label class="f">車両<input class="inp" data-rf="vehicle" value="${esc(f.vehicle)}" placeholder="運転者を選ぶと入ります"></label>
+      <label class="f">日時<input class="inp" data-rf="when" type="datetime-local" value="${esc(f.when)}"></label>
+    </div>
+    <div class="fgrid">
+      <div class="f">区分${opt('kind',['出庫','帰庫'])}</div>
+      <div class="f">点呼の方法${opt('method',['対面','電話','IT点呼'])}</div>
+    </div>
+    <div class="fgrid">
+      <div class="f">アルコール検知器 <span class="req">必須</span>${opt('alcUsed',['使用','未使用'])}</div>
+      <div class="f">酒気帯び <span class="req">必須</span>${opt('drunk',['なし','あり'])}</div>
+      <div class="f">疾病・疲労・睡眠不足など <span class="req">必須</span>${opt('health',['良好','不調あり'])}</div>
+      ${f.kind === '出庫' ? `<div class="f">日常点検 <span class="req">必須</span>${opt('check',['良好','要整備'])}</div>` : ''}
+    </div>
+    ${f.drunk === 'あり' ? `<div class="alert">${I.warn}<div>酒気帯びありの場合は乗務させないでください。</div></div>` : ''}
+    <div class="fgrid">
+      <label class="f">メーター（km）${lb ? `<small>前回の帰庫 ${Number(lb.meter).toLocaleString()} km</small>` : ''}<input class="inp" data-rf="meter" inputmode="numeric" value="${esc(f.meter)}" placeholder="例 123456"></label>
+      ${f.kind === '帰庫' ? `<label class="f">車両・道路・運行の状況<input class="inp" data-rf="road" value="${esc(f.road)}" placeholder="例 異常なし"></label>` : ''}
+      <label class="f">指示事項<input class="inp" data-rf="instr" value="${esc(f.instr)}" placeholder="例 雨のため速度控えめに"></label>
+      <label class="f">その他<input class="inp" data-rf="memo" value="${esc(f.memo)}" placeholder="（あれば）"></label>
+    </div>
+    <label class="f">アルコール検知器の写真 <small>あれば1枚（なくても記録できます）</small>
+      <span class="photo" style="position:relative;max-width:360px">${f.photo ? `<img src="${f.photo}" alt="アルコール検知器の写真">` : `<span>タップして写真を撮る・選ぶ</span>`}<input id="rc-photo" type="file" accept="image/*" capture="environment"></span>
+    </label>
+    <div class="k">点呼をした人：${CL() ? esc(Cloud.name) : ''}（${esc(stampPost('rollcalls') || '')}）として記録します</div>
+  </div>`;
+}
+function saveRollcall(){
+  const f = S.rc; if (!f) return false;
+  const miss = [!f.driver && '運転者', !f.alcUsed && 'アルコール検知器', !f.drunk && '酒気帯び', !f.health && '疾病・疲労など', f.kind === '出庫' && !f.check && '日常点検'].filter(Boolean);
+  if (miss.length){ toast(`${miss.join('・')}を入れてください`); return false; }
+  const date = (f.when || `${TODAY}T${now()}`).replace('T', ' ').slice(0, 16);
+  const rec = {date, driver:f.driver, vehicle:f.vehicle.trim(), kind:f.kind, method:f.method, alcUsed:f.alcUsed, drunk:f.drunk, alc:'', alcPhoto:!!f.photo,
+    health:f.health, check:f.kind === '出庫' ? f.check : '', meter:String(f.meter).replace(/[^\d]/g,''), road:f.kind === '帰庫' ? f.road.trim() : '', instr:f.instr.trim(), memo:f.memo.trim(),
+    by: CL() ? Cloud.email : '', byName: CL() ? Cloud.name : '', byPost: stampPost('rollcalls') || ''};
+  if (CL() && f.photo) rec.photoId = Cloud.savePhoto(f.photo, {date, driver:f.driver, kind:'alc'});
+  S.rollcalls.unshift(rec); S.rollcalls.sort((a,b) => String(b.date).localeCompare(String(a.date)));
+  if (CL()) Cloud.addRecord('rollcalls', rec);
+  toast(`${drv(f.driver)?.name ?? ''}さんの${f.kind}点呼を記録しました${f.drunk === 'あり' ? '（酒気帯びあり）' : ''}`);
+  S.rc = null; return true;
+}
 function dRecords(){
   const mine = [...S.fuels.filter(r=>r.driver===S.me).map(r=>({t:r.date, a:'給油', b:`${r.liters}L・${(Math.round((r.meter-r.prev)/r.liters*100)/100).toFixed(2)} km/L`})),
                 ...S.reports.filter(r=>r.driver===S.me).map(r=>({t:r.date, a:r.type, b:r.place})),
@@ -785,6 +840,7 @@ function dRecords(){
   const due = maintDue(drv(S.me).vehicle).length;
   return `
   <div class="tiles">
+    ${canRollcall() ? `<button class="tile" data-act="rcnew">${I.check}<b>点呼をとる</b><span>運行管理者・補助者が記録</span></button>` : ''}
     <button class="tile" data-act="form" data-kind="給油">${I.fuel}<b>給油</b><span>燃費は自動で計算</span></button>
     <button class="tile" data-act="form" data-kind="報告">${I.warn}<b>事故・ヒヤリ報告</b><span>写真つきで送る</span></button>
     <button class="tile" data-act="maint" ${due?'style="border-color:var(--bad)"':''}>${I.oil}<b>点検・整備</b>${due ? `<span class="pill p-bad">期限が来ている ${due}件</span>` : '<span>オイル・バッテリー・タイヤなど</span>'}</button>
@@ -913,6 +969,7 @@ function renderDriver(){
   else if (sc?.type === 'form'){ title = {出庫:'出庫点呼',帰庫:'帰庫点呼',給油:'給油の記録',報告:'事故・ヒヤリ報告'}[sc.kind]; body = dForm(sc.kind); back = true; }
   else if (sc?.type === 'maint'){ title = '点検・整備'; body = dMaint(); back = true; }
   else if (sc?.type === 'stamp'){ title = '確認印'; body = dStamp(); back = true; }
+  else if (sc?.type === 'rc'){ title = '点呼の記録'; body = rcForm() + `<div class="fixbar"><button class="btn primary block" data-act="rcsave">点呼を記録する</button></div>`; back = true; }
   else if (sc?.type === 'mhist'){ title = '点検・整備の記録（1年6ヶ月分）'; body = dMaintHist(); back = true; }
   else if (sc?.type === 'mform'){ title = MAINT.find(d => d.k === sc.k).name; body = dMaintForm(sc.k); back = true; }
   else if (S.d.tab === 'stops'){ title = `${fmtDate(TODAY)} 配達リスト`; body = dStops(); }
@@ -1075,10 +1132,14 @@ function aRecords(){
   const name = id => esc(drv(id)?.name ?? id);
   let body = '';
   if (tab === 'rollcall'){
-    const ng = rcs.filter(r => r.health !== '良好' || r.check === '要整備').length;
-    body = `<div class="row" style="gap:16px;flex-wrap:wrap"><span class="k">${rcs.length}件</span>${ng ? `<span class="pill p-warn">体調・点検で注意 ${ng}件</span>` : ''}${bulk('rollcalls', rcs)}</div>
-    <div class="tblwrap"><table><thead><tr><th>日時</th><th>ドライバー</th><th>車両</th><th>区分</th><th>アルコール</th><th>健康・睡眠</th><th>日常点検</th><th class="num">メーター</th><th>確認印</th></tr></thead>
-    <tbody>${rcs.map(r => `<tr><td>${esc(ymd(r.date))}</td><td>${name(r.driver)}</td><td>${esc(r.vehicle)}</td><td>${r.kind === '出庫' ? '<span class="pill p-info">出庫</span>' : '<span class="pill p-bad">帰庫</span>'}</td><td>${r.photoId && CL() ? `<button class="mini" data-cact="photo" data-id="${esc(r.photoId)}">写真を見る</button>` : r.alcPhoto ? '写真あり' : esc(r.alc || '—')}</td><td>${r.health === '良好' ? '良好' : `<span class="pill p-warn">${esc(r.health)}</span>`}</td><td>${r.kind === '出庫' ? (r.check === '要整備' ? '<span class="pill p-warn">要整備</span>' : esc(r.check || '—')) : ''}</td><td class="num">${r.meter ? Number(r.meter).toLocaleString() + ' km' : ''}</td><td>${stampCell('rollcalls', r)}</td></tr>`).join('') || '<tr><td colspan="9" style="text-align:center;color:var(--muted)">この期間の点呼はありません</td></tr>'}</tbody></table></div>`;
+    const ng = rcs.filter(r => r.health !== '良好' || r.check === '要整備' || r.drunk === 'あり').length;
+    const rcBox = canRollcall()
+      ? (S.a.rcOpen ? `<div class="card stack" style="gap:14px"><div class="row between"><b>点呼を記録する</b><button class="mini" data-act="rcclose">閉じる</button></div>${rcForm()}<div class="row" style="gap:10px"><button class="btn primary" data-act="rcsave">点呼を記録する</button><button class="btn" data-act="rcreset">入力を消す</button></div></div>`
+        : `<button class="btn primary" style="align-self:flex-start" data-act="rcopen">＋ 点呼を記録する</button>`)
+      : `<div class="k">点呼の記録は、役職に「運行管理者」「運行管理補助者」が付いている人がとれます（従業員・車両で付けられます）。</div>`;
+    body = `${rcBox}<div class="row" style="gap:16px;flex-wrap:wrap"><span class="k">${rcs.length}件</span>${ng ? `<span class="pill p-warn">体調・点検で注意 ${ng}件</span>` : ''}${bulk('rollcalls', rcs)}</div>
+    <div class="tblwrap"><table><thead><tr><th>日時</th><th>ドライバー</th><th>車両</th><th>区分</th><th>方法</th><th>アルコール</th><th>健康・睡眠</th><th>日常点検</th><th class="num">メーター</th><th>指示事項・状況</th><th>点呼した人</th><th>確認印</th></tr></thead>
+    <tbody>${rcs.map(r => `<tr><td>${esc(ymd(r.date))}</td><td>${name(r.driver)}</td><td>${esc(r.vehicle)}</td><td>${r.kind === '出庫' ? '<span class="pill p-info">出庫</span>' : '<span class="pill p-bad">帰庫</span>'}</td><td>${esc(r.method || '—')}</td><td>${r.drunk === 'あり' ? '<span class="pill p-bad">酒気帯びあり</span>' : r.drunk === 'なし' ? '酒気帯びなし' : ''}${r.alcUsed ? `<span class="sub">検知器 ${esc(r.alcUsed)}</span>` : ''}${r.photoId && CL() ? `<button class="mini" style="margin-top:4px" data-cact="photo" data-id="${esc(r.photoId)}">写真を見る</button>` : (!r.drunk && r.alcPhoto) ? '写真あり' : (!r.drunk ? esc(r.alc || '—') : '')}</td><td>${r.health === '良好' ? '良好' : `<span class="pill p-warn">${esc(r.health)}</span>`}</td><td>${r.kind === '出庫' ? (r.check === '要整備' ? '<span class="pill p-warn">要整備</span>' : esc(r.check || '—')) : ''}</td><td class="num">${r.meter ? Number(r.meter).toLocaleString() + ' km' : ''}</td><td style="white-space:normal;min-width:10em">${[r.road && `状況：${r.road}`, r.instr && `指示：${r.instr}`, r.memo].filter(Boolean).map(esc).join('<br>')}</td><td>${r.byName ? `${esc(r.byName)}<span class="sub">${esc(r.byPost || '')}</span>` : '<span class="k">本人入力</span>'}</td><td>${stampCell('rollcalls', r)}</td></tr>`).join('') || '<tr><td colspan="12" style="text-align:center;color:var(--muted)">この期間の点呼はありません</td></tr>'}</tbody></table></div>`;
   } else if (tab === 'fuel'){
     const L = fus.reduce((a,r) => a + r.liters, 0), KM = fus.reduce((a,r) => a + (r.meter - r.prev), 0);
     body = `<div class="row" style="gap:16px;flex-wrap:wrap"><span class="k">${fus.length}件</span><span class="k">給油量 合計 <b style="color:var(--ink)">${L.toLocaleString()} L</b></span><span class="k">平均燃費 <b style="color:var(--ink)">${L ? (KM / L).toFixed(2) : '—'} km/L</b></span></div>
@@ -1248,6 +1309,7 @@ function bindInputs(){
   const meNow = S.view === 'admin' ? 'admin' : S.me;
   document.querySelector('.chat-list')?.addEventListener('pointerdown', () => readChat(meNow));
   if (ci2){ ci2.onfocus = () => readChat(meNow); ci2.oninput = () => S.chatDraft = ci2.value; ci2.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); sendChat(ci2.value); } }; }
+  const rph = document.getElementById('rc-photo'); if (rph) rph.onchange = () => { const f = rph.files[0]; if (!f || !S.rc) return; S.rc.photo = URL.createObjectURL(f); render(); };
   const ph = document.getElementById('photo-in'); if (ph) ph.onchange = () => { const f = ph.files[0]; if (!f) return; S.d.form.photo = URL.createObjectURL(f); render(); };
   ['meter','liters','alc','place','body','time','memo'].forEach(n => { const el = document.getElementById('f-'+n); if (el) el.oninput = () => {
     S.d.form[n] = ['meter','liters'].includes(n) ? (Number(el.value.replace(/[^\d.]/g,'')) || null) : el.value;
@@ -1276,10 +1338,13 @@ function sendChat(text){
 }
 app.addEventListener('input', e => {
   const el = e.target;
+  if (el.dataset.rf && S.rc){ S.rc[el.dataset.rf] = el.value; return; }
   if (el.dataset.af && S.a.add){ S.a.add[el.dataset.af] = el.value; }
   else if (el.dataset.lf && S.a.add){ S.a.add.lines[Number(el.dataset.i)][el.dataset.lf] = el.value; }
 });
-app.addEventListener('change', e => { const el = e.target; if (el.id === 'rec-driver'){ S.a.recDriver = el.value; render(); return; } if (el.dataset.af && S.a.add) S.a.add[el.dataset.af] = el.value; });
+app.addEventListener('change', e => { const el = e.target;
+  if (el.dataset.rf && S.rc){ S.rc[el.dataset.rf] = el.value; if (el.dataset.rf === 'driver'){ S.rc.vehicle = drv(el.value)?.vehicle || ''; render(); } return; }
+  if (el.id === 'rec-driver'){ S.a.recDriver = el.value; render(); return; } if (el.dataset.af && S.a.add) S.a.add[el.dataset.af] = el.value; });
 document.getElementById('me-wrap').addEventListener('click', e => {
   if (e.target.id !== 'demo-in') return;
   const cand = DEMO_IN.filter(m => m.from !== S.me); const m = cand[S.demoIn++ % cand.length];
@@ -1394,6 +1459,12 @@ app.addEventListener('click', e => {
   else if (a === 'unstamp'){ doStamp(b.dataset.coll, [b.dataset.id], false); }
   else if (a === 'stampall'){ doStamp(b.dataset.coll, b.dataset.ids.split(','), true); }
   else if (a === 'stamplist'){ S.d.screen = {type:'stamp'}; }
+  else if (a === 'rcnew'){ S.rc = rcBlank(); S.d.screen = {type:'rc'}; }
+  else if (a === 'rcopen'){ S.rc = S.rc || rcBlank(); S.a.rcOpen = true; }
+  else if (a === 'rcclose'){ S.a.rcOpen = false; }
+  else if (a === 'rcreset'){ S.rc = rcBlank(); }
+  else if (a === 'rcopt'){ S.rc[b.dataset.name] = b.dataset.val; }
+  else if (a === 'rcsave'){ if (!saveRollcall()) return; if (S.view === 'admin') S.a.rcOpen = false; else S.d.screen = null; }
   else if (a === 'mspan'){ S.a.maintSpan = b.dataset.s; }
   else if (a === 'addline'){ S.a.add.lines.push({product:'', len:'', qty:'', kg:''}); }
   else if (a === 'delline'){ S.a.add.lines.splice(Number(b.dataset.i), 1); }

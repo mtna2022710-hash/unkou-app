@@ -2,7 +2,7 @@ rules_version = '2';
 // 前田運送 運行アプリの守りのルール
 // members/{メール} に登録された人だけが読み書きできる。役割ごとにできることを分ける
 //   admin   ＝ 管理者：なんでもできる
-//   driver  ＝ ドライバー：自分の担当の「完了」、自分の照合・点呼・給油・報告・点検、チャットだけ書ける
+//   driver  ＝ ドライバー：自分の担当の「完了」、自分の照合・給油・報告・点検、チャットだけ書ける（点呼は運行管理者・補助者がとる）
 //   shipper ＝ 荷主の事務：配送ボードを見る・配送を手で追加・連絡チャット・CSVの取り込み（担当の割り振りはできない）
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -53,7 +53,9 @@ service cloud.firestore {
 
     // 点呼・給油・報告・点検整備：ドライバーは自分の分を足すだけ（あとから直したり消したりは管理者だけ。確認印は役職のある人）
     function addOwn() { return isAdmin() || (isDriver() && request.resource.data.driver == email()); }
-    match /rollcalls/{id} { allow read: if isAdmin() || isDriver(); allow create: if addOwn(); allow update: if isAdmin() || stampOnly(['運行管理者', '運行管理補助者']); allow delete: if isAdmin(); }
+    // 点呼は運行管理者・運行管理補助者がとる（自分の名前で・自分以外の運転者の分）
+    function rollcaller() { return hasPost(['運行管理者', '運行管理補助者']); }
+    match /rollcalls/{id} { allow read: if isAdmin() || isDriver(); allow create: if isAdmin() || (rollcaller() && request.resource.data.by == email() && request.resource.data.driver != email()); allow update: if isAdmin() || stampOnly(['運行管理者', '運行管理補助者']); allow delete: if isAdmin(); }
     match /fuels/{id}     { allow read: if isAdmin() || isDriver(); allow create: if addOwn(); allow update, delete: if isAdmin(); }
     match /reports/{id}   { allow read: if isAdmin() || isDriver(); allow create: if addOwn(); allow update, delete: if isAdmin(); }
     match /maint/{id}     { allow read: if isAdmin() || isDriver(); allow create: if addOwn(); allow update: if isAdmin() || stampOnly(['整備管理者', '整備管理補助者']); allow delete: if isAdmin(); }
@@ -61,7 +63,7 @@ service cloud.firestore {
     // アルコール検知器の写真：見られるのは管理者・運行管理者（補助者）と撮った本人だけ。1枚1MB未満
     match /photos/{id} {
       allow read: if isAdmin() || (isDriver() && resource.data.driver == email()) || hasPost(['運行管理者', '運行管理補助者']);
-      allow create: if addOwn() && request.resource.data.data is string && request.resource.data.data.size() < 1000000;
+      allow create: if (addOwn() || rollcaller()) && request.resource.data.data is string && request.resource.data.data.size() < 1000000;
       allow update, delete: if isAdmin();
     }
 
