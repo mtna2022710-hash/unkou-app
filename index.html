@@ -402,7 +402,7 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 <script src="maps-config.js?v=2"></script>
 <script src="firebase-config.js?v=1"></script>
 <script src="xls.js?v=1"></script>
-<script src="cloud.js?v=20"></script>
+<script src="cloud.js?v=21"></script>
 <script>
 (() => {
 // 試作のダミーデータは 11/25 の想定。本物のCSVを取り込んだら、本当の今日の日付で動く（useRealDates）
@@ -1358,7 +1358,6 @@ function aBoard(){
   return `
   <div class="row between" style="flex-wrap:wrap;gap:10px"><div class="row" style="gap:12px;flex-wrap:wrap"><h2>配送状況</h2><button class="btn primary" style="min-height:38px;padding:6px 14px" data-act="apage" data-page="add">＋ 納品追加</button></div>
     ${datePick(date)}</div>
-  ${CL() && !isShipper() && S.areas && !Object.keys(S.areas).length ? `<button class="alert" data-act="apage" data-page="master">${I.warn}<div style="flex:1"><b>方面ごとの担当がまだ決まっていません</b><div style="font-weight:400;font-size:13px">決めておくと、荷主様が取り込んだ時に担当が自動で入ります。タップして決める</div></div></button>` : ''}
   <div class="dcards">
     ${S.drivers.map(d => { const p = progress(date, d.id), lic = isShipper() ? null : licenseState(d);   /* 免許の期限は社内の話なので、荷主様には出さない */ return `
       <div class="dcard" role="button" tabindex="0" style="${S.a.driver===d.id?'border-color:var(--accent)':''}" data-act="afilter" data-id="${d.id}">
@@ -1483,36 +1482,6 @@ function importDone(x){
     ${x.twice.length ? warn(`「納品追加」で手入力した届け先と同じ所があります：<b>${esc(x.twice.join('、'))}</b><br>同じ荷物が2重になっていたら、配送状況で手入力分を削除してください。`) : ''}
     ${x.unknown.length ? warn(`ファイルの担当ドライバー名で、アプリに登録がない人がいます：<b>${esc(x.unknown.join('、'))}</b>`) : ''}`;
 }
-/* ---------- 方面ごとの担当（管理者）：荷主様が取り込んだ時、新しい行に担当を自動で入れる ---------- */
-function areaList(){
-  const seen = new Map();   // 方面 → 担当ごとの軒数（最近の配送から）
-  stopsAll().forEach(s => { const a = Cloud.areaKey(s.area); if (!a) return; const m = seen.get(a) || seen.set(a, {}).get(a); if (s.driver) m[s.driver] = (m[s.driver] || 0) + 1; });
-  Object.keys(S.areas || {}).forEach(a => { if (!seen.has(a)) seen.set(a, {}); });
-  return [...seen].sort((a,b) => a[0].localeCompare(b[0],'ja')).map(([a, m]) => {
-    const all = Object.values(m).reduce((x,y) => x + y, 0), top = Object.entries(m).sort((x,y) => y[1] - x[1])[0];
-    return {a, set: S.areas?.[a], guess: top && top[1] >= all * .8 && drv(top[0]) ? top[0] : ''};   // 8割以上が同じ人なら、その人を案として出す
-  });
-}
-const stopsAll = () => [...new Set(S.items.map(i => i.date))].flatMap(d => stopsOf(d));
-function aAreas(){
-  const ls = areaList(), dr = S.a.areaDraft || {};
-  const isNew = ls.some(x => x.set === undefined && x.guess);
-  return `<h2>方面ごとの担当</h2>
-  <div class="k">荷主様がデータを取り込んだ時、方面を見て担当を自動で入れます。あとから配送状況で変えた担当は、そのまま残ります。「決めない」の方面と、方面が空の荷物は、未割り当てになります。</div>
-  ${ls.length ? `<div class="card stack" id="areas">${isNew ? '<div class="k">最近の配送から、いつもの担当を先に選んであります。合っていたら「保存する」を押してください。</div>' : ''}
-    <div class="fgrid">${ls.map(x => { const v = dr[x.a] ?? x.set ?? x.guess; return `<label class="f">${esc(x.a)}<select class="inp" data-area="${esc(x.a)}"><option value="">決めない</option>${S.drivers.map(d => `<option value="${esc(d.id)}" ${d.id === v ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select></label>`; }).join('')}</div>
-    <div class="row" style="gap:10px;flex-wrap:wrap"><button class="btn primary" data-act="areasave">保存する</button><span class="k">今日から先の「未割り当て」にも、同じ担当を入れます</span></div></div>`
-  : '<div class="card k">配送データが入ると、ここに方面が出てきます。</div>'}`;
-}
-function saveAreas(){
-  const map = {}; document.querySelectorAll('[data-area]').forEach(s => map[s.dataset.area] = s.value);
-  Cloud.saveAreas(map).then(() => {
-    const ch = S.items.filter(i => !i.driver && i.date >= TODAY && i.status !== '完了' && map[Cloud.areaKey(i.area)]);
-    ch.forEach(i => i.driver = map[Cloud.areaKey(i.area)]);
-    if (ch.length) Cloud.updateItems(ch, ['driver']);
-    S.areas = map; S.a.areaDraft = null; toast(ch.length ? `保存しました。未割り当ての ${ch.length}行にも担当を入れました` : '保存しました'); render();
-  }).catch(() => toast('保存できませんでした。電波のある所でもう一度押してください'));
-}
 /* ---------- 新着（管理画面の 点呼・給油・報告・点検 のタブ） ----------
    この端末で最後にそのタブを開いた時より後に届いた記録の数。自分で入れた分は数えない */
 const NEWK = {rollcall:'rollcalls', daily:'dailychecks', fuel:'fuels', report:'reports', maint:'maint'};
@@ -1584,7 +1553,7 @@ function aRecords(){
   ${body}`;
 }
 function aMaster(){
-  return CL() ? Cloud.membersHTML() + aAreas() + aVehicles() : `<h2>従業員・車両</h2>
+  return CL() ? Cloud.membersHTML() + aVehicles() : `<h2>従業員・車両</h2>
   <div class="tblwrap"><table><thead><tr><th>氏名</th><th>職種</th><th>担当車両</th><th>免許証の有効期限</th></tr></thead><tbody>
   ${S.drivers.map(d=>{const l=licenseState(d);return `<tr><td><b>${esc(d.name)}</b></td><td>${esc(d.role)}</td><td>${esc(d.vehicle||'')}</td><td>${d.license?esc(d.license.replace(/-/g,'/')):'未登録'} ${l==='expired'?'<span class="pill p-bad">期限切れ</span>':l==='soon'?'<span class="pill p-warn">60日以内</span>':l?'<span class="pill p-ok">有効</span>':''}</td></tr>`}).join('')}
   ${S.staff.map(s=>`<tr><td><b>${esc(s.name)}</b></td><td>${esc(s.role)}</td><td></td><td></td></tr>`).join('')}
@@ -1742,7 +1711,6 @@ function bindInputs(){
     S.d.form[n] = ['meter','liters'].includes(n) ? (Number(el.value.replace(/[^\d.]/g,'')) || null) : el.value;
     if (S.d.screen?.kind === '給油'){ const me2 = drv(S.me); const last = S.fuels.filter(r=>r.vehicle===me2.vehicle).sort((a,b)=>b.date.localeCompare(a.date))[0]; const prev = last ? last.meter : (S.vehicles.find(v=>v.no===me2.vehicle)?.meter ?? 0); const dist = S.d.form.meter ? S.d.form.meter - prev : 0; document.getElementById('c-dist').textContent = dist > 0 ? dist.toLocaleString() : '—'; document.getElementById('c-eff').textContent = dist > 0 && S.d.form.liters ? (dist / S.d.form.liters).toFixed(2) : '—'; }
   }; });
-  document.querySelectorAll('[data-area]').forEach(sel => sel.onchange = () => { (S.a.areaDraft ||= {})[sel.dataset.area] = sel.value; });
   document.querySelectorAll('[data-assign]').forEach(sel => sel.onchange = () => { const ch = S.items.filter(it => stopKey(it) === sel.dataset.assign); ch.forEach(it => it.driver = sel.value); if (CL()) Cloud.updateItems(ch, ['driver']); toast(sel.value ? `${drv(sel.value).name}さんに割り当てました` : '割り当てを外しました'); render(); });
   const drop = document.getElementById('drop'), ci = document.getElementById('csv-in');
   if (drop && ci){
@@ -1931,7 +1899,6 @@ app.addEventListener('click', e => {
   else if (a === 'cxgo'){ S.a.cx = null; if (isShipper()) Cloud.cancelItems(cxList(b.dataset.kind, b.dataset.v)); }
   else if (a === 'cxback'){ if (isShipper()) Cloud.restoreItems(S.canceled.filter(i => b.dataset.id ? i.id === b.dataset.id : i.date === S.a.date && `${i.dest}\n${i.order}` === b.dataset.k)); }
   else if (a === 'cxoff'){ cxOff(b.dataset.id); }
-  else if (a === 'areasave'){ saveAreas(); return; }
   else if (a === 'askdel'){ S.a.confirmDel = b.dataset.key; }
   else if (a === 'canceldel'){ S.a.confirmDel = null; }
   else if (a === 'delmanual'){ const before = S.items.length; const del = S.items.filter(it => it.manual && stopKey(it) === b.dataset.key); if (CL()) Cloud.deleteItems(del.map(it => it.id)); S.items = S.items.filter(it => !del.includes(it)); S.a.confirmDel = null; toast(`手入力の品目 ${before - S.items.length}件を削除しました`); }

@@ -298,12 +298,12 @@ const BODY_KEYS = ['date', 'order', 'line', 'dest', 'code', 'site', 'by', 'addr1
 // 取り込むと何が変わるかを調べる（まだ何も書き換えない）
 C.planImport = function (r) {
   const S = A.S, cutoff = daysAgo(WINDOW_DAYS), rows = r.parsed.filter(p => p.date >= cutoff);
-  const byName = new Map(S.drivers.map(d => [nameKey(d.name), d.id])), has = new Set(S.drivers.map(d => d.id));
+  const byName = new Map(S.drivers.map(d => [nameKey(d.name), d.id]));
   const every = [...S.items, ...S.canceled], existing = new Map(every.filter(i => !i.manual).map(i => [i.id, i])), offIds = new Set(S.canceled.map(i => i.id));
   const atPlace = new Map();   // 同じ届け先にもう決まっている担当
   S.items.forEach(i => { if (i.driver) { const k = placeKey(i); (atPlace.get(k) || atPlace.set(k, new Set()).get(k)).add(i.driver); } });
-  const areas = Object.fromEntries(Object.entries(S.areas || {}).map(([k, v]) => [areaKey(k), v]));
-  const guess = p => { const s = atPlace.get(placeKey(p)); if (s && s.size === 1) return [...s][0]; const a = areas[areaKey(p.area)]; return a && has.has(a) ? a : ''; };
+  const areas = Object.fromEntries(areaInfo().map(x => [x.a, x.driver]));
+  const guess = p => { const s = atPlace.get(placeKey(p)); if (s && s.size === 1) return [...s][0]; return areas[areaKey(p.area)] || ''; };
   const p = { rows: rows.length, skipped: r.parsed.length - rows.length, added: [], changed: [], revived: [], canceled: [], kept: [], blocked: [], unknown: new Set(), noDriver: 0, ops: [] };
   const seen = new Set(), oldDates = new Set([...existing.values()].map(i => i.date));
   rows.forEach(q => {
@@ -379,9 +379,40 @@ function notice(parts) {
   if (out.length) { A.chatPost(out.join('\n\n')); A.render(); }
 }
 
-/* ---------- 方面ごとの担当：管理者だけが決める ---------- */
-C.saveAreas = map => db.collection('meta').doc('areas').set({ map, by: C.name, at: stampNow() });
-C.areaKey = areaKey;
+/* ---------- 担当エリア（データの「運送会社名称」＝方面）：メンバーの表で管理者が決める ----------
+   1つのエリアの担当は1人。まだ決めていないエリアは、最近の配送の8割以上を運んでいる人を担当とみなす */
+function areaInfo() {
+  const S = A.S, saved = {}, seen = new Map();
+  Object.entries(S.areas || {}).forEach(([k, v]) => { saved[areaKey(k)] = v; seen.set(areaKey(k), {}); });
+  S.items.forEach(i => {
+    const a = areaKey(i.area); if (!a) return;
+    const m = seen.get(a) || seen.set(a, {}).get(a);
+    if (i.driver) (m[i.driver] ||= new Set()).add(placeKey(i));
+  });
+  const real = id => S.drivers.some(d => d.id === id) ? id : '';
+  return [...seen].sort((x, y) => x[0].localeCompare(y[0], 'ja')).map(([a, m]) => {
+    const n = Object.entries(m).map(([id, s]) => [id, s.size]).sort((x, y) => y[1] - x[1]), all = n.reduce((t, x) => t + x[1], 0);
+    return { a, driver: real(a in saved ? saved[a] : n.length && n[0][1] >= all * .8 ? n[0][0] : '') };
+  });
+}
+// エリアの担当を変える（id＝新しい担当。空なら担当なし）。今日から先の未割り当てにも、その担当を入れる
+function setArea(a, id) {
+  const S = A.S, before = S.areas, map = {};
+  areaInfo().forEach(x => { if (x.driver) map[x.a] = x.driver; });
+  Object.entries(before || {}).forEach(([k, v]) => { if (!(areaKey(k) in map)) map[areaKey(k)] = v; });
+  map[a] = id; S.areas = map;
+  db.collection('meta').doc('areas').set({ map, by: C.name, at: stampNow() }).catch(e => { S.areas = before; A.toast('保存できませんでした：' + errText(e)); A.render(); });
+  const ch = id ? S.items.filter(i => !i.driver && i.date >= A.TODAY && i.status !== '完了' && areaKey(i.area) === a) : [];
+  ch.forEach(i => i.driver = id); if (ch.length) C.updateItems(ch, ['driver']);
+  const who = S.drivers.find(d => d.id === id);
+  A.toast(who ? `${a}の担当を${who.name}さんにしました${ch.length ? `（未割り当ての${ch.length}品目にも入れました）` : ''}` : `${a}の担当を外しました`);
+}
+function areaCell(m) {
+  if (!drives(m)) return '<span class="k">—</span>';
+  const ls = areaInfo(), mine = ls.filter(x => x.driver === m.email).map(x => x.a), open = C.areaOpen === m.email;
+  return `<button class="inp cl-area" data-cact="areaopen" data-id="${esc(m.email)}" aria-expanded="${open}" aria-label="${esc(m.name || '')}さんの担当エリア"><span>${mine.length ? mine.map(esc).join('、') : '<span class="k">なし</span>'}</span><i aria-hidden="true">${open ? '▴' : '▾'}</i></button>
+    ${open ? `<div class="cl-arealist">${ls.map(x => { const o = x.driver && x.driver !== m.email && A.S.drivers.find(d => d.id === x.driver); return `<label><input type="checkbox" data-carea="${esc(x.a)}" data-id="${esc(m.email)}" ${x.driver === m.email ? 'checked' : ''}><span>${esc(x.a)}${o ? `<small>${esc(o.name)}さん</small>` : ''}</span></label>`; }).join('') || '<span class="k">配送データが入ると、エリアが出てきます</span>'}</div>` : ''}`;
+}
 
 /* ---------- 3年より古い記録を消す（管理者・1日1回） ---------- */
 async function prune() {
@@ -456,20 +487,22 @@ C.membersHTML = function () {
   const roleSel = (attr, v) => `<select class="inp" ${attr}>${Object.entries(ROLE).map(([k, n]) => `<option value="${k}" ${v === k ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
   return `<h2>従業員・車両</h2>
   <div class="k">ここに登録した人だけがアプリにログインできます。担当で見られる画面が変わります（荷主様は配送状況を見る・納品追加・連絡チャット・データの取り込みとキャンセルだけ）。</div>
-  <div class="tblwrap"><table><thead><tr><th>氏名</th><th>メールアドレス</th><th>担当</th><th>役職</th><th>担当車両</th><th>電話番号</th><th>免許証の有効期限</th><th></th></tr></thead><tbody>
+  <div class="tblwrap"><table class="cl-mem"><thead><tr><th>氏名</th><th>メールアドレス</th><th>担当</th><th>役職</th><th>担当車両</th><th>担当エリア</th><th>電話番号</th><th>免許の期限</th><th></th></tr></thead><tbody>
   ${rows.map(m => C.edit && C.edit.email === m.email ? `<tr>
       <td><input class="inp" data-ce="name" value="${esc(C.edit.name)}"></td><td>${esc(m.email)}</td>
       <td>${m.email === C.email ? ROLE[m.role] : roleSel('data-ce="role"', C.edit.role)}${(m.email === C.email ? m.role : C.edit.role) === 'admin' ? `<label class="row" style="gap:6px;font-size:13px;margin-top:6px"><input type="checkbox" data-ce="alsoDriver" ${C.edit.alsoDriver ? 'checked' : ''}> ドライバーも兼ねる</label>` : ''}</td>
       <td>${postBoxes('e', C.edit.posts, m.email === C.email ? m.role : C.edit.role)}</td>
       <td><input class="inp" data-ce="vehicle" value="${esc(C.edit.vehicle)}" style="width:90px"></td>
+      <td>${areaCell(m)}</td>
       <td><input class="inp" data-ce="tel" type="tel" value="${esc(C.edit.tel)}" placeholder="090-0000-0000" style="width:150px"></td>
       <td><input class="inp" data-ce="license" type="date" value="${esc(C.edit.license)}"></td>
       <td class="row" style="gap:6px"><button class="mini" data-cact="msave">保存</button><button class="mini" data-cact="mcancel">やめる</button></td></tr>`
-    : `<tr><td><b>${esc(m.name || '')}</b></td><td>${esc(m.email)}</td><td>${esc(ROLE[m.role] || m.role)}${drives(m) && m.role === 'admin' ? '・ドライバー' : ''}</td><td>${postText(m)}</td><td>${esc(m.vehicle || '')}</td><td style="white-space:nowrap">${esc(m.tel || '')}</td><td>${m.license ? esc(m.license.replace(/-/g, '/')) : ''}</td>
+    : `<tr><td><b>${esc(m.name || '')}</b></td><td>${esc(m.email)}</td><td>${esc(ROLE[m.role] || m.role)}${drives(m) && m.role === 'admin' ? '・ドライバー' : ''}</td><td>${postText(m)}</td><td>${esc(m.vehicle || '')}</td><td>${areaCell(m)}</td><td style="white-space:nowrap">${esc(m.tel || '')}</td><td>${m.license ? esc(m.license.replace(/-/g, '/')) : ''}</td>
       <td class="row" style="gap:6px"><button class="mini" data-cact="medit" data-id="${esc(m.email)}">直す</button>${m.email === C.email ? '' : C.confirmDel === m.email
         ? `<button class="mini danger" data-cact="mdel" data-id="${esc(m.email)}">本当に外す</button><button class="mini" data-cact="mdelno">やめる</button>`
         : `<button class="mini" data-cact="mdelask" data-id="${esc(m.email)}">外す</button>`}</td></tr>`).join('')}
   </tbody></table></div>
+  ${(free => `<div class="k">担当エリアを選ぶと、荷主様がデータを取り込んだ時に担当が自動で入ります。${free.length ? `<br><b style="color:var(--bad)">担当がいないエリア：${free.map(x => esc(x.a)).join('、')}</b>` : ''}</div>`)(areaInfo().filter(x => !x.driver))}
   <div class="card stack" style="gap:12px"><b>メンバーを追加</b>
     <div class="fgrid">
       <label class="f">メールアドレス <span class="req">必須</span><input class="inp" data-cf="email" type="email" value="${esc(f.email)}" placeholder="例 driver@example.com"></label>
@@ -523,6 +556,7 @@ function onClick(e) {
   if (a === 'pwopen') { pwDialog(); return; }
   if (a === 'pwclose') { document.getElementById('cl-pwdlg')?.remove(); return; }
   if (a === 'medit') { const m = C.members.find(x => x.email === b.dataset.id); C.edit = { email: m.email, name: m.name || '', role: m.role, alsoDriver: m.alsoDriver === true, posts: (m.posts || []).slice(), vehicle: m.vehicle || '', tel: m.tel || '', license: m.license || '' }; C.confirmDel = null; }
+  else if (a === 'areaopen') C.areaOpen = C.areaOpen === b.dataset.id ? null : b.dataset.id;
   else if (a === 'mcancel') C.edit = null;
   else if (a === 'msave') {
     const ed = C.edit; if (!ed.name.trim()) { A.toast('氏名を入れてください'); return; }
@@ -542,6 +576,9 @@ function onClick(e) {
 function onInput(e) {
   const el = e.target;
   const v = el.type === 'checkbox' ? el.checked : el.value;
+  if (el.dataset.carea) {   // 担当エリアのチェック（押したらすぐ保存）
+    if (e.type === 'change') { setArea(el.dataset.carea, v ? el.dataset.id : ''); A.render(); } return;
+  }
   if (el.dataset.cpost) {   // 役職のチェック
     const t = el.dataset.which === 'e' ? C.edit : C.form; if (!t) return;
     const set = new Set(t.posts || []); if (v) set.add(el.dataset.cpost); else set.delete(el.dataset.cpost);
@@ -567,6 +604,18 @@ function injectCSS() {
   .cl-posts{display:flex;flex-direction:column;gap:4px;font-size:13px;white-space:nowrap}
   .cl-posts label{display:flex;align-items:center;gap:6px}
   .admin .cl-posts{font-size:15px}
+  .admin table.cl-mem{font-size:15px}
+  .admin .cl-mem th,.admin .cl-mem td{padding:12px 9px}
+  .admin .cl-mem td:nth-child(2){font-size:13px;word-break:break-all;min-width:9em}
+  .admin .cl-mem td:nth-child(3){min-width:5.5em}
+  .cl-mem [data-ce=name],.cl-mem select[data-ce=role]{min-width:8em}
+  .cl-mem td.row{flex-direction:column;align-items:flex-start}
+  .cl-mem .cl-area{font-size:15px;padding:8px 10px}
+  .cl-area{display:flex;justify-content:space-between;align-items:center;gap:8px;min-width:150px;max-width:200px;text-align:left;cursor:pointer}
+  .cl-area i{font-style:normal;color:var(--muted)}
+  .cl-arealist{display:flex;flex-direction:column;gap:2px;margin-top:4px;border:1px solid var(--line);border-radius:8px;background:var(--surface);padding:6px 10px;max-height:260px;overflow:auto;max-width:200px}
+  .cl-arealist label{display:flex;align-items:center;gap:8px;min-height:38px;cursor:pointer}
+  .cl-arealist small{display:block;color:var(--muted);font-size:12px}
   .wrap:has(.admin) #data-note .cl-link{font-size:15px}
   #cl-photo{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.85);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:16px;color:#fff}
   #cl-photo img{max-width:100%;max-height:85vh;border-radius:8px}
