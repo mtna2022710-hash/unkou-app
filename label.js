@@ -1,7 +1,7 @@
 /* ラベル照合（運行アプリの「照合」画面のカメラ部分）
    梱包ラベルをカメラで読んで「受注番号−行番号」ごとに入数を数える。添付用シートはバーコードで「そろった」にする。
    対象の行・読み取りの記録・画面の更新は、運行アプリが LabelCheck.attach(ctx) で渡す。
-   ctx: rows()＝全部の行 / current()＝今照合している行 / scans()＝読み取りの記録（配列） / save() / refresh()
+   ctx: rows()＝全部の行 / current()＝今照合している行 / scans()＝読み取りの記録（配列） / save(変わった1件) / refresh()
         stats()＝添付用バーコードの学習用 / missMsg(r)＝対象にない荷物を読んだときの言い方 */
 (() => {
 const $ = id => document.getElementById(id);
@@ -10,7 +10,10 @@ let ctx = null;
 const rowsAll = () => ctx.rows();
 const current = () => ctx.current();
 const scans = () => ctx.scans();
-const save = () => ctx.save();
+const save = change => ctx.save(change);
+// 記録を1件足す。このスマホで読んだ分は覚えておく（「1つ戻す」で、別のスマホが読んだ分を消さないため）
+let mine = [];
+function addScan(s) { scans().push(s); mine.push(s.t); save({ add: s }); }
 // 受注番号の一覧が変わったか（振り分け・CSV入れ替え）を見るための目印
 const rowsKey = () => { const r = rowsAll(); return r.length + '|' + (r[0]?.order || '') + '|' + (r[r.length - 1]?.order || ''); };
 // 添付用シートを読んだ行は「att:」付きで覚える（入数は足さない）
@@ -35,7 +38,7 @@ function beep(ok) {
   try {
     AC ||= new (window.AudioContext || window.webkitAudioContext)();
     const tone = (f, at, d) => { const o = AC.createOscillator(), g = AC.createGain(); o.frequency.value = f; o.connect(g); g.connect(AC.destination); g.gain.setValueAtTime(0.25, AC.currentTime + at); g.gain.exponentialRampToValueAtTime(0.001, AC.currentTime + at + d); o.start(AC.currentTime + at); o.stop(AC.currentTime + at + d); };
-    if (ok) { tone(1320, 0, 0.12); } else { tone(330, 0, 0.18); tone(330, 0.22, 0.18); }
+    if (ok === 'part') { tone(880, 0, 0.16); } else if (ok) { tone(1320, 0, 0.1); tone(1760, 0.12, 0.14); } else { tone(330, 0, 0.18); tone(330, 0.22, 0.18); }
   } catch (e) {}
 }
 function flash(kind) { const f = $('flash'); f.className = 'flash ' + kind; setTimeout(() => f.className = 'flash', 350); }
@@ -205,7 +208,15 @@ function handle(r) {
   emptyCount = 0;
   const key = `${r.order}-${r.line}-${r.qty ?? '?'}`;
   if (key === pending) stable++; else { pending = key; stable = 1; }
-  if (lastKey && key.startsWith(lastKey.split('-').slice(0,2).join('-') + '-')) { setHint('読み取り済み。次のラベルへ（同じラベルをもう一度数えるときは、いったん枠から外す）'); return; }
+  if (lastKey && key.startsWith(lastKey.split('-').slice(0,2).join('-') + '-')) {
+    // 同じ行で入数の違うラベル＝別の荷物。足しても伝票の数を超えないときだけ、4回同じに読めたら続けて数える
+    const h = current().find(x => x.order === r.order && x.line === r.line), got = tally()[`${r.order}-${r.line}`] || 0, rest = h ? h.qty - got : 0;
+    const next = r.qty != null && key !== lastKey && /-\d+$/.test(lastKey) && rest > 0 && r.qty <= rest;
+    if (!next || stable < 4) {
+      setHint(rest > 0 ? `読み取り済み。この行はまだあと ${rest}` : '読み取り済み。次のラベルへ');
+      return;
+    }
+  }
   if (r.qty == null) { setHint(`受注番号 ${r.order}・行${r.line} … 入数を読んでいます`); partial++; if (partial >= 4) askQty(r); return; }
   partial = 0;
   if (stable < (twinSet().has(r.order) ? 3 : 2)) { setHint(`受注番号 ${r.order}・行${r.line}・入数 ${r.qty} を確認中…`); return; }
@@ -216,17 +227,20 @@ function handle(r) {
     lastBad = key; showResult(r, j); return;
   }
   lastKey = key; lastBad = null; guide.classList.add('hit');
-  scans().push({ order: r.order, line: r.line, qty: r.qty, t: Date.now() }); save();
+  addScan({ order: r.order, line: r.line, qty: r.qty, t: Date.now() });
   showResult(r, j); updateCount();
 }
 function showResult(r, j) {
   const el = $('result');
   if (j.ok) {
-    el.className = 'result ' + (j.over ? 'warn' : 'ok');
-    el.innerHTML = `<div class="row between"><span class="pill ${j.over ? 'p-bad' : j.got === j.hit.qty ? 'p-ok' : 'p-warn'}">${j.over ? '数が多い' : j.got === j.hit.qty ? 'そろった' : `あと ${j.hit.qty - j.got}`}</span><span class="k">${esc(r.order)}</span></div>
+    const rest = j.hit.qty - j.got;   // まだ足りない数（0なら、この行はそろった）
+    el.className = 'result ' + (rest === 0 ? 'ok' : 'warn');
+    el.innerHTML = `<div class="row between"><span class="pill ${j.over ? 'p-bad' : j.got === j.hit.qty ? 'p-ok' : 'p-warn'}">${j.over ? '数が多い' : j.got === j.hit.qty ? 'そろった' : `まだ足りない・あと ${rest}`}</span><span class="k">${esc(r.order)}</span></div>
       <div class="t">行${r.line}　${esc(j.hit.product)}</div>
-      <div class="row between"><span>入数 <b style="font-size:20px">${r.qty}</b></span><span>合計 <b style="font-size:20px">${j.got}</b> / ${j.hit.qty}</span></div>`;
-    beep(!j.over); flash(j.over ? 'bad' : 'ok');
+      <div class="row between"><span>入数 <b style="font-size:20px">${r.qty}</b></span><span>合計 <b style="font-size:20px">${j.got}</b> / ${j.hit.qty}</span></div>${rest >= r.qty ? `<button class="btn" id="r-more">同じ荷物をもう1つ数える（入数 ${r.qty}）</button>` : ''}`;
+    const more = $('r-more');
+    if (more) more.onclick = () => { addScan({ order: r.order, line: r.line, qty: r.qty, t: Date.now() }); showResult(r, judgeAfter(r, r.qty)); updateCount(); };
+    beep(j.over ? false : rest > 0 ? 'part' : true); flash(j.over ? 'bad' : rest > 0 ? 'part' : 'ok');
   } else {
     el.className = 'result bad';
     el.innerHTML = `<div class="t">${esc(j.msg)}</div><div class="k">読み取り：${esc(r.order)} − 行${r.line} ・ 入数 ${r.qty ?? '？'}　（読み間違いなら、もう一度かざしてください）</div>`;
@@ -241,7 +255,7 @@ function askQty(r) {
   el.innerHTML = `<div class="t">行${r.line}　${esc(hit.product)}</div><div class="k">入数が読めません。ラベルの入数を見て押してください</div>
     <div class="row"><button class="btn primary" id="q-rest">入数 ${rest} で数える</button><button class="btn" id="q-skip">やめる</button></div>`;
   el.hidden = false;
-  $('q-rest').onclick = () => { scans().push({ order: r.order, line: r.line, qty: rest, t: Date.now(), manualQty: true }); save(); lastKey = `${r.order}-${r.line}-?`; partial = 0; showResult({ ...r, qty: rest }, judgeAfter(r, rest)); updateCount(); };
+  $('q-rest').onclick = () => { addScan({ order: r.order, line: r.line, qty: rest, t: Date.now(), manualQty: true }); lastKey = `${r.order}-${r.line}-?`; partial = 0; showResult({ ...r, qty: rest }, judgeAfter(r, rest)); updateCount(); };
   $('q-skip').onclick = () => { delete el.dataset.sticky; el.hidden = true; partial = 0; };
 }
 function judgeAfter(r, q) { const hit = current().find(x => x.order === r.order && x.line === r.line); const got = tally()[`${r.order}-${r.line}`] || 0; return { ok: true, hit, got, over: got > hit.qty }; }
@@ -301,9 +315,8 @@ function commitSheet(r, line, how) {
   if (!j.ok) { showSheetBad(r, j.msg, line); return; }
   const already = isAtt(j.hit, tally());
   if (!already) {
-    scans().push({ order: r.order, line, qty: 0, att: true, code: r.code, how, t: Date.now() });
     if (how === 'printed' || how === 'chosen') learn(r, line);
-    save();
+    addScan({ order: r.order, line, qty: 0, att: true, code: r.code, how, t: Date.now() });
   }
   $('guide').classList.add('hit');
   const el = $('result'); delete el.dataset.sticky; el.className = 'result ok';
@@ -330,7 +343,7 @@ function askLine(r, lines, differ) {
 }
 
 $('close-scan').onclick = closeScan;
-$('undo-scan').onclick = () => { const s = scans().pop(); save(); updateCount(); lastKey = null; if (s) { const el = $('result'); el.className = 'result warn'; el.innerHTML = `<div class="t">1つ戻しました</div><div class="k">${esc(s.order)} − 行${s.line}・${s.att ? '添付用' : `入数 ${s.qty}`}</div>`; el.hidden = false; } };
+$('undo-scan').onclick = () => { const arr = scans(), my = arr.filter(x => mine.includes(x.t)), s = my[my.length - 1] || arr[arr.length - 1]; if (s) { arr.splice(arr.indexOf(s), 1); mine = mine.filter(t => t !== s.t); save({ del: s }); } updateCount(); lastKey = null; if (s) { const el = $('result'); el.className = 'result warn'; el.innerHTML = `<div class="t">1つ戻しました</div><div class="k">${esc(s.order)} − 行${s.line}・${s.att ? '添付用' : `入数 ${s.qty}`}</div>`; el.hidden = false; } };
 
 
 window.LabelCheck = { attach(c) { ctx = c; }, open: openScan, tally, stateOf, isAtt };

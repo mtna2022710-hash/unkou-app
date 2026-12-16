@@ -143,8 +143,7 @@ function enter() {
   const lq = C.role === 'driver' ? db.collection('loads').where('driver', '==', C.email) : db.collection('loads').where('date', '>=', daysAgo(1));
   unsubs.push(lq.onSnapshot(qs => {
     qs.docs.forEach(d => {
-      if (dirty.has(d.id) || d.metadata.hasPendingWrites) return;   // この端末でまだ送っていない分は上書きしない
-      const scans = d.data().scans || [], cur = S.loads[d.id];
+      const scans = withPending(d.id, d.data().scans || []), cur = S.loads[d.id];
       if (cur) { if (JSON.stringify(cur) !== JSON.stringify(scans)) { cur.length = 0; cur.push(...scans); } }
       else S.loads[d.id] = scans.slice();
     });
@@ -263,18 +262,27 @@ function readMarks() {   // 覚えている既読の時刻から、何件目ま�
   });
 }
 
-// 照合：読むたびに送ると多いので、少しまとめてから送る
-const dirty = new Set(); let loadTimer = null;
-C.saveLoad = key => {
-  if (!C.on) return;
-  dirty.add(key); clearTimeout(loadTimer);
-  loadTimer = setTimeout(() => {
-    [...dirty].forEach(k => {
-      const [date, driver, tab] = k.split('|');
-      db.collection('loads').doc(k).set({ date, driver, tab, scans: A.S.loads[k] || [], upd: ts() }).catch(e => A.toast('照合を保存できませんでした：' + errText(e)));
-      dirty.delete(k);
-    });
-  }, 500);
+// 照合：読んだ1件だけを足す（取り消しは1件だけ引く）。まるごと書き直すと、同じログインの別のスマホが読んだ分を消してしまうため。
+//   change: { add: 記録 } / { del: 記録 } / { clear: true }
+const sending = new Map();   // まだ送り終わっていない分（key → [change]）。届いたデータに重ねて、画面から一瞬消えるのを防ぐ
+const sameScan = (a, b) => a.t === b.t && a.order === b.order && a.line === b.line;
+function withPending(key, scans) {
+  let out = scans.slice();
+  (sending.get(key) || []).forEach(c => {
+    if (c.clear) out = [];
+    else if (c.add) { if (!out.some(s => sameScan(s, c.add))) out.push(c.add); }
+    else if (c.del) out = out.filter(s => !sameScan(s, c.del));
+  });
+  return out;
+}
+C.saveLoad = (key, change) => {
+  if (!C.on || !change) return;
+  const [date, driver, tab] = key.split('|'), F = firebase.firestore.FieldValue;
+  const scans = change.clear ? [] : change.add ? F.arrayUnion(change.add) : F.arrayRemove(change.del);
+  sending.set(key, [...(sending.get(key) || []), change]);
+  const end = () => sending.set(key, (sending.get(key) || []).filter(c => c !== change));
+  db.collection('loads').doc(key).set({ date, driver, tab, scans, upd: ts() }, { merge: true })
+    .then(end, e => { end(); A.toast('照合を保存できませんでした：' + errText(e)); });
 };
 
 /* ---------- CSV取り込み（荷主のCSV → みんなの配送データ） ---------- */

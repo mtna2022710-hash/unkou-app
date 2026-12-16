@@ -339,7 +339,7 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 .result .t{font-size:20px;font-weight:700}
 .result .row .btn{flex:1}
 .flash{position:absolute;inset:0;z-index:1;pointer-events:none;opacity:0;transition:opacity .25s}
-.flash.ok{background:rgba(71,194,127,.35);opacity:1} .flash.bad{background:rgba(240,115,104,.4);opacity:1}
+.flash.ok{background:rgba(71,194,127,.35);opacity:1} .flash.part{background:rgba(255,200,90,.35);opacity:1} .flash.bad{background:rgba(240,115,104,.4);opacity:1}
 
 /* 積み込みの照合（ラベル照合） */
 .p-warn{background:var(--warn-soft);color:var(--warn)}
@@ -389,13 +389,13 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
 <script src="ocr.js?v=2"></script>
-<script src="label.js?v=3"></script>
+<script src="label.js?v=4"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script src="maps-config.js?v=2"></script>
 <script src="firebase-config.js?v=1"></script>
-<script src="cloud.js?v=18"></script>
+<script src="cloud.js?v=19"></script>
 <script>
 (() => {
 // 試作のダミーデータは 11/25 の想定。本物のCSVを取り込んだら、本当の今日の日付で動く（useRealDates）
@@ -623,7 +623,8 @@ function loadRows(tab = S.d.loadTab, me = S.me){
 }
 const loadKey = (tab = S.d.loadTab, me = S.me) => `${tab === 'yoizumi' ? TOMORROW : TODAY}|${me}|${tab}`;
 const loadScans = (tab, me) => (S.loads[loadKey(tab, me)] ||= []);
-function saveLoads(){ if (CL()){ Cloud.saveLoad(loadKey()); try { localStorage.setItem('mu.loadstats', JSON.stringify(S.loadStats)); } catch(e){} return; } try { localStorage.setItem('mu.loads', JSON.stringify({loads:S.loads, stats:S.loadStats})); } catch(e){} }
+// change＝今回変わった1件（{add}・{del}・{clear}）。共有データには、その1件だけを送る
+function saveLoads(change){ if (CL()){ Cloud.saveLoad(loadKey(), change); try { localStorage.setItem('mu.loadstats', JSON.stringify(S.loadStats)); } catch(e){} return; } try { localStorage.setItem('mu.loads', JSON.stringify({loads:S.loads, stats:S.loadStats})); } catch(e){} }
 try { const v = JSON.parse(localStorage.getItem('mu.loads') || '{}'); S.loads = v.loads || {}; S.loadStats = v.stats || {}; } catch(e){}
 // 対象にない荷物を読んだときの言い方
 function loadMiss(r){
@@ -1221,7 +1222,7 @@ function dMaintForm(k){
 function dLoad(){
   const tab = S.d.loadTab, rows = loadRows(), t = LabelCheck.tally(), st = r => LabelCheck.stateOf(r, t);
   const sc = loadScans(), nAtt = sc.filter(x => x.att).length;
-  const done = rows.filter(r => st(r) === 'done').length, over = rows.filter(r => st(r) === 'over').length;
+  const done = rows.filter(r => st(r) === 'done').length, over = rows.filter(r => st(r) === 'over').length, part = rows.filter(r => st(r) === 'part').length;
   const orders = [...new Set(rows.map(r => r.order))];
   return `
   <div class="card stack">
@@ -1231,6 +1232,7 @@ function dLoad(){
       <div style="text-align:right"><div class="k">読み取ったラベル${nAtt ? '・添付用' : ''}</div><div style="font-size:22px;font-weight:700">${sc.length - nAtt}<small style="font-size:13px;color:var(--muted)"> 枚</small>${nAtt ? `<span style="font-size:15px;color:var(--muted)">・</span>${nAtt}<small style="font-size:13px;color:var(--muted)"> 枚</small>` : ''}</div></div>
     </div>
     <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="${rows.length}" aria-valuenow="${done}"><i style="width:${rows.length ? done / rows.length * 100 : 0}%"></i></div>
+    ${part ? `<span class="pill p-warn" style="align-self:flex-start">数が足りない行 ${part}件</span>` : ''}
     ${over ? `<span class="pill p-bad" style="align-self:flex-start">数が多い行 ${over}件</span>` : ''}
   </div>
   <div class="lc-tabs" role="group" aria-label="納品と宵積の切替">${['deliver','yoizumi'].map(k => `<button data-act="ltab" data-k="${k}" aria-pressed="${tab === k}">${LOADTAB[k]}<small>${loadRows(k).length}行</small></button>`).join('')}</div>
@@ -1726,11 +1728,10 @@ app.addEventListener('click', e => {
   else if (a === 'lscan'){ S.d.lopen = null; LabelCheck.open(); return; }
   else if (a === 'ladd' || a === 'lundo'){
     const [order, line] = b.dataset.id.split('-'), arr = loadScans();
-    if (a === 'ladd'){ const q = Number(document.getElementById('lc-q')?.value) || 0; if (q <= 0) return; arr.push({order, line:Number(line), qty:q, t:Date.now(), manual:true}); toast(`行${line}に ${q} を足しました`); }
-    else { for (let i = arr.length - 1; i >= 0; i--) if (arr[i].order === order && arr[i].line === Number(line)){ arr.splice(i, 1); break; } }
-    saveLoads();
+    if (a === 'ladd'){ const q = Number(document.getElementById('lc-q')?.value) || 0; if (q <= 0) return; const s = {order, line:Number(line), qty:q, t:Date.now(), manual:true}; arr.push(s); saveLoads({add:s}); toast(`行${line}に ${q} を足しました`); }
+    else { for (let i = arr.length - 1; i >= 0; i--) if (arr[i].order === order && arr[i].line === Number(line)){ saveLoads({del:arr.splice(i, 1)[0]}); break; } }
   }
-  else if (a === 'lreset'){ if (S.d.lconfirm){ S.loads[loadKey()] = []; saveLoads(); S.d.lconfirm = false; toast('やり直しました'); } else { S.d.lconfirm = true; } }
+  else if (a === 'lreset'){ if (S.d.lconfirm){ S.loads[loadKey()] = []; saveLoads({clear:true}); S.d.lconfirm = false; toast('やり直しました'); } else { S.d.lconfirm = true; } }
   else if (a === 'stop'){ S.d.screen = {type:'stop', key:b.dataset.key}; if (b.dataset.key.startsWith(TOMORROW)) S.d.date = TOMORROW; }
   else if (a === 'settime'){ const d = new Date(Date.now() - Number(b.dataset.min) * 60000); S.d.form.time = `${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`; }
   else if (a === 'complete'){ S.d.form = {time: now()}; S.d.screen = {type:'complete', key:b.dataset.key}; }
