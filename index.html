@@ -1459,7 +1459,7 @@ function aImport(){
   <div class="card stack" style="font-size:14px">
     <b>やり方</b>
     <div>配送データの<b>Excel（.xls）</b>を、そのままここに入れてください。今までのCSVも使えます。</div>
-    ${cl ? `<div class="alert">${I.warn}<div>追加・キャンセルの場合、修正されたファイルをその都度取り込んでください。<br>追加・キャンセルのデータを検知して、自動でチャットでドライバーさんへ流れます。</div></div>
+    ${cl ? `<div class="alert">${I.warn}<div>追加・キャンセルの場合、修正されたファイルをその都度取り込んでください。<br>追加・キャンセルのデータを検知して、自動でチャットにドライバーさんへ変更情報が流れます。</div></div>
     <div class="k">決まった担当・配達の完了・「納品追加」の分は、取り込み直しても消えません。間違えた時は、全部入りのファイルを入れ直すと元に戻ります。${WINDOW_NOTE}</div>` : '<div class="k">試作版では、ファイルはこのブラウザの中だけで読み込みます。どこにも送信されません。</div>'}
   </div>
   ${S.real && !cl ? `<div class="card stack" style="font-size:14px;border-color:var(--ok)">
