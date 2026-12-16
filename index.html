@@ -278,7 +278,8 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 .checks span{display:flex;gap:6px;align-items:center}
 .ok-t{color:var(--ok);font-weight:700} .bad-t{color:var(--bad);font-weight:700}
 /* 親（管理）のPC画面は、全体を大きめにして見やすく（スクロールが少し増えてもよい） */
-.admin{max-width:1440px;grid-template-columns:230px minmax(0,1fr);gap:20px;font-size:17px}
+/* PCの幅：1440pxより広い画面では、左右に残る余白の半分まで広げる */
+.admin{max-width:max(1440px,calc(720px + 50vw));grid-template-columns:230px minmax(0,1fr);gap:20px;font-size:17px}
 .admin .side{padding:12px}
 .admin .side .brand{font-size:19px;padding:10px 12px 14px}
 .admin .side button{font-size:17px;padding:14px 12px}
@@ -321,7 +322,7 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 .admin .new-badge{font-size:14px}
 .admin .drop{padding:36px}
 /* 上の帯も、管理画面のときは大きめ */
-.wrap:has(.admin) .switch{max-width:1440px}
+.wrap:has(.admin) .switch{max-width:max(1440px,calc(720px + 50vw))}
 .wrap:has(.admin) .seg button{font-size:16px;padding:9px 16px}
 .wrap:has(.admin) .tag-demo{font-size:14px;padding:4px 10px}
 .wrap:has(.admin) .switch .note,.wrap:has(.admin) #me-wrap select{font-size:15px}
