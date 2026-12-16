@@ -1456,7 +1456,7 @@ function aImport(){
   return `
   <h2>配送データの取り込み</h2>
   <div class="card stack" style="font-size:14px">
-    <b style="font-size:20px;line-height:1.5">やり方　配送データのExcel（.xls）を、そのままここに入れてください。</b>
+    <b style="font-size:20px;line-height:1.6"><span style="display:inline-block;background:#D6F0FC;border:1.5px solid #6CC3EA;color:#0B557A;border-radius:10px;padding:1px 12px;margin-right:10px">やり方</span>配送データのExcel（.xls）を、そのままここに入れてください。</b>
     ${cl ? `<div class="alert">${I.warn}<div>追加・キャンセルの場合、修正されたファイルをその都度取り込んでください。<br>追加・キャンセルのデータを検知し、自動的にドライバーさんへチャットで変更情報が流れます。</div></div>` : '<div class="k">試作版では、ファイルはこのブラウザの中だけで読み込みます。どこにも送信されません。</div>'}
   </div>
   ${S.real && !cl ? `<div class="card stack" style="font-size:14px;border-color:var(--ok)">
