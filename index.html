@@ -402,14 +402,14 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
 <script src="ocr.js?v=2"></script>
-<script src="label.js?v=4"></script>
+<script src="label.js?v=5"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script src="maps-config.js?v=2"></script>
 <script src="firebase-config.js?v=1"></script>
 <script src="xls.js?v=1"></script>
-<script src="cloud.js?v=23"></script>
+<script src="cloud.js?v=24"></script>
 <script>
 (() => {
 // 試作のダミーデータは 11/25 の想定。本物のCSVを取り込んだら、本当の今日の日付で動く（useRealDates）
@@ -809,7 +809,7 @@ function cxOff(id){
   toast('照合の読み取りから外しました');
 }
 function dStopDetail(key){
-  const s = stopsOf(S.d.date).find(x=>x.key===key) || stopsOf(TODAY).find(x=>x.key===key) || stopsOf(TOMORROW).find(x=>x.key===key);
+  const s = stopsOf(S.d.date).find(x=>x.key===key) || stopsOf(key.slice(0,10)).find(x=>x.key===key);
   if (!s) return '<div class="card">見つかりません</div>';
   return `
   <div class="card stack">
@@ -827,8 +827,9 @@ function dStopDetail(key){
   <div class="fixbar">${s.done ? `<button class="btn block" data-act="undo" data-key="${esc(s.key)}">完了を取り消す</button>` : `<button class="btn ok block" data-act="complete" data-key="${esc(s.key)}">${I.check}配達完了を報告</button>`}</div>`;
 }
 function dComplete(key){
-  const s = stopsOf(S.d.date).find(x=>x.key===key) || stopsOf(TODAY).find(x=>x.key===key);
+  const s = stopsOf(S.d.date).find(x=>x.key===key) || stopsOf(key.slice(0,10)).find(x=>x.key===key);   // 開いている間に日付が変わっても見つかるように
   const f = S.d.form;
+  if (!s) return '<div class="card">見つかりません</div>';
   return `
   <div class="card"><div class="k">届け先</div><b style="font-size:17px">${esc(s.dest)}</b><div class="k">${s.items.length}品目・${kg(s.kg)}kg</div></div>
   <div class="f" style="display:flex;flex-direction:column;gap:8px;font-weight:700;font-size:14px">

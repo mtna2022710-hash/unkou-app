@@ -67,6 +67,10 @@ C.start = function (api) {
   document.addEventListener('input', onInput);
   document.addEventListener('change', onInput);
   document.addEventListener('submit', e => { if (e.target.id === 'cl-login') { e.preventDefault(); login(); } if (e.target.id === 'cl-pwform') { e.preventDefault(); changePw(); } });
+  document.addEventListener('visibilitychange', dayCheck);
+  window.addEventListener('pageshow', dayCheck);
+  window.addEventListener('focus', dayCheck);
+  setInterval(dayCheck, 20000);
   // 入力中は画面を描き直さない（打っている字が消えないように）。入力欄から離れたら描き直す
   document.addEventListener('focusout', () => setTimeout(() => { if (pendingRender && !typing()) { pendingRender = false; A.render(); } }, 0));
 };
@@ -182,8 +186,14 @@ function setDates(first) {
   const ds = [...new Set([...A.S.items, ...A.S.canceled].map(i => i.date))].sort();
   const tm = ds.find(d => d > t) || ymd(n);
   const changed = t !== A.TODAY;
+  if (!first && changed && LabelCheck.isOpen()) return;   // カメラで照合している途中は、日付が変わってもリストを入れ替えない（閉じたら dayCheck で変わる）
   A.setDates(t, tm);
-  if (first || changed) { A.S.d.date = t; A.S.a.date = t; A.S.a.ydate = null; }
+  if (first || changed) { A.S.d.date = t; A.S.a.date = t; A.S.a.ydate = null; if (A.S.a.add && A.S.a.add.date < t) A.S.a.add.date = t; }
+}
+// 開きっぱなしで日付が変わったら、今日・明日を進める（データが動かないと届かないので、自分で時計を見る）
+function dayCheck() {
+  if (!C.on || !ready.items || document.hidden || ymd(new Date()) === A.TODAY || LabelCheck.isOpen()) return;
+  setDates(false); rerender();
 }
 
 /* ---------- 書き込み ---------- */

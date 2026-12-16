@@ -346,5 +346,5 @@ $('close-scan').onclick = closeScan;
 $('undo-scan').onclick = () => { const arr = scans(), my = arr.filter(x => mine.includes(x.t)), s = my[my.length - 1] || arr[arr.length - 1]; if (s) { arr.splice(arr.indexOf(s), 1); mine = mine.filter(t => t !== s.t); save({ del: s }); } updateCount(); lastKey = null; if (s) { const el = $('result'); el.className = 'result warn'; el.innerHTML = `<div class="t">1つ戻しました</div><div class="k">${esc(s.order)} − 行${s.line}・${s.att ? '添付用' : `入数 ${s.qty}`}</div>`; el.hidden = false; } };
 
 
-window.LabelCheck = { attach(c) { ctx = c; }, open: openScan, tally, stateOf, isAtt };
+window.LabelCheck = { attach(c) { ctx = c; }, open: openScan, isOpen: () => running, tally, stateOf, isAtt };
 })();
