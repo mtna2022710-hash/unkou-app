@@ -409,7 +409,7 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 <script src="maps-config.js?v=2"></script>
 <script src="firebase-config.js?v=1"></script>
 <script src="xls.js?v=1"></script>
-<script src="cloud.js?v=24"></script>
+<script src="cloud.js?v=25"></script>
 <script>
 (() => {
 // 試作のダミーデータは 11/25 の想定。本物のCSVを取り込んだら、本当の今日の日付で動く（useRealDates）
@@ -484,9 +484,9 @@ const doneTimes = ['08:42','09:55','09:20'];
 let dt = 0;
 seeds.forEach(([drv,st,code,dest,site,a1,a2,tel,kind,by,order,its]) => {
   const t = st === 'done' ? doneTimes[dt++] : '';
-  its.forEach(([p,len,q,w],i) => S.items.push({id:`46352-${order}-${i+1}`, date:TODAY, order, line:i+1, dest, code, site, by, addr1:a1, addr2:a2, tel, kind, mat:'ガルバリウム', thick:'0.35', color:i%2?'シルバー':'ブラック', product:p, len, qty:q, kg:w, driver:drv, status:st==='done'?'完了':'配送中', doneAt:t}));
+  its.forEach(([p,len,q,w],i) => S.items.push({id:`46352-${order}-${i+1}`, date:kind === '宵積' ? '2026-11-24' : TODAY, order, line:i+1, dest, code, site, by, addr1:a1, addr2:a2, tel, kind, mat:'ガルバリウム', thick:'0.35', color:i%2?'シルバー':'ブラック', product:p, len, qty:q, kg:w, driver:drv, status:st==='done'?'完了':'配送中', doneAt:t}));
 });
-tmr.forEach(([drv,code,dest,site,a1,a2,tel,kind,by,order,its]) => its.forEach(([p,len,q,w],i) => S.items.push({id:`46352-${order}-${i+1}`, date:TOMORROW, order, line:i+1, dest, code, site, by, addr1:a1, addr2:a2, tel, kind, mat:'ガルバリウム', thick:'0.35', color:'ブラック', product:p, len, qty:q, kg:w, driver:drv, status:'配送中', doneAt:''})));
+tmr.forEach(([drv,code,dest,site,a1,a2,tel,kind,by,order,its]) => its.forEach(([p,len,q,w],i) => S.items.push({id:`46352-${order}-${i+1}`, date:kind === '宵積' ? TODAY : TOMORROW, order, line:i+1, dest, code, site, by, addr1:a1, addr2:a2, tel, kind, mat:'ガルバリウム', thick:'0.35', color:'ブラック', product:p, len, qty:q, kg:w, driver:drv, status:'配送中', doneAt:''})));
 /* 点呼・給油のダミー履歴（約40日分。日曜は休み） */
 (function genHistory(){
   const rc = [], fu = [], pad = n => String(n).padStart(2,'0');
@@ -586,9 +586,28 @@ const maintDue = no => no ? MAINT.map(d => ({...d, st: maintState(no, d)})).filt
 /* ---------- 集計 ---------- */
 const drv = id => S.drivers.find(d => d.id === id);
 const licenseState = d => { if (!d.license) return null; const diff = (new Date(d.license) - new Date(TODAY)) / 864e5; return diff < 0 ? 'expired' : diff < 60 ? 'soon' : 'ok'; };
-function stopsOf(date, driverId){
+/* 日付の考え方（2026-12-17 本人に確認）
+   納品・直送・引取：納期＝届ける日
+   宵積　　　　　　：納期＝積む日。届けるのは次の配送日（18日のファイルの宵積は、18日に積んで19日に着く）
+   次の配送日＝データにある次の納期。まだなければ翌日（翌日を過ぎても次のデータがなければ、今日） */
+const isYoi = it => it.kind === '宵積';
+let dueMemo = {};
+function dueOf(it){
+  if (!isYoi(it)) return it.date;
+  if (dueMemo.i !== S.items || dueMemo.n !== S.items.length || dueMemo.c !== S.canceled)
+    dueMemo = {i:S.items, n:S.items.length, c:S.canceled, days:[...new Set([...S.items, ...(S.canceled || [])].map(x => x.date))].sort()};
+  const n = dueMemo.days.find(d => d > it.date); if (n) return n;
+  const t = new Date(it.date + 'T00:00:00'); t.setDate(t.getDate() + 1);
+  const next = `${t.getFullYear()}-${pad2(t.getMonth()+1)}-${pad2(t.getDate())}`;
+  return next > TODAY ? next : TODAY;
+}
+const mineOf = driverId => it => driverId === undefined || it.driver === driverId;
+const stopsOf = (date, driverId) => groupStops(S.items.filter(it => dueOf(it) === date && mineOf(driverId)(it)));        // その日に届ける分（前の日に積んだ宵積も入る）
+const yoiStops = (date, driverId) => groupStops(S.items.filter(it => isYoi(it) && it.date === date && mineOf(driverId)(it)));   // その日に積む宵積
+const stopByKey = key => groupStops(S.items.filter(it => stopKey(it) === key))[0];
+function groupStops(items){
   const map = new Map();
-  S.items.filter(it => it.date === date && (driverId === undefined || it.driver === driverId)).forEach(it => {
+  items.forEach(it => {
     const key = stopKey(it);
     if (!map.has(key)) map.set(key, {key, date:it.date, code:it.code, dest:it.dest, addr1:it.addr1, addr2:it.addr2, tel:it.tel, kind:it.kind, area:it.area||'', driver:it.driver, items:[]});
     const s = map.get(key); s.items.push(it); if (!s.tel && it.tel) s.tel = it.tel;
@@ -627,15 +646,15 @@ const mapUrl = s => `https://www.google.com/maps/dir/?api=1&destination=${encode
 const kindPill = k => k === '宵積' ? '<span class="pill p-info">宵積</span>' : k === '引取' ? '<span class="pill p-acc">引取</span>' : /直送/.test(k||'') ? '<span class="pill p-muted">直送</span>' : '';
 
 /* ---------- 積み込みの照合（ラベル照合） ----------
-   納品＝今日の納期で、送り区分が宵積・引取以外（宵積の分は前の晩に積んで照合済み。引取は積み込まない）
-   宵積＝明日の納期で、送り区分が宵積（今夜積む分）
+   納品＝今日の納期で、送り区分が宵積・引取以外（引取は積み込まない）
+   宵積＝今日の納期で、送り区分が宵積（今日積んで、次の配送日に届ける分）
+   どちらも0時に次の日の分へ切り替わる。明日の分は、先に取り込まれても0時までは出さない
    運行アプリで振り分けた担当（item.driver）が、そのまま照合の対象になる */
 const LOADTAB = {deliver:'納品', yoizumi:'宵積'};
-const isYoi = it => it.kind === '宵積';
 function loadRows(tab = S.d.loadTab, me = S.me){
-  return S.items.filter(it => it.driver === me && (tab === 'yoizumi' ? it.date === TOMORROW && isYoi(it) : it.date === TODAY && !isYoi(it) && it.kind !== '引取'));
+  return S.items.filter(it => it.driver === me && it.date === TODAY && (tab === 'yoizumi' ? isYoi(it) : !isYoi(it) && it.kind !== '引取'));
 }
-const loadKey = (tab = S.d.loadTab, me = S.me) => `${tab === 'yoizumi' ? TOMORROW : TODAY}|${me}|${tab}`;
+const loadKey = (tab = S.d.loadTab, me = S.me) => `${TODAY}|${me}|${tab}`;
 const loadScans = (tab, me) => (S.loads[loadKey(tab, me)] ||= []);
 // change＝今回変わった1件（{add}・{del}・{clear}）。共有データには、その1件だけを送る
 function saveLoads(change, key = loadKey()){ if (CL()){ Cloud.saveLoad(key, change); try { localStorage.setItem('mu.loadstats', JSON.stringify(S.loadStats)); } catch(e){} return; } try { localStorage.setItem('mu.loads', JSON.stringify({loads:S.loads, stats:S.loadStats})); } catch(e){} }
@@ -649,9 +668,9 @@ function loadMiss(r){
   const it = same.find(x => x.line === r.line);
   if (!it) return `行${r.line} はこの受注番号の伝票にありません`;
   if (it.driver === S.me){
-    const tab = it.date === TOMORROW && isYoi(it) ? 'yoizumi' : it.date === TODAY && !isYoi(it) ? 'deliver' : null;
+    const tab = it.date !== TODAY ? null : isYoi(it) ? 'yoizumi' : 'deliver';
     if (tab && tab !== S.d.loadTab) return `${LOADTAB[tab]}の荷物です（上の「${LOADTAB[tab]}」に切り替えて読んでください）`;
-    if (it.date === TODAY && isYoi(it)) return '今日の宵積の荷物です（昨夜の積み込みで照合する分）';
+    if (isYoi(it) && it.date < TODAY && dueOf(it) === TODAY) return `${fmtDate(it.date)}に積む宵積の荷物です（今日届ける分）`;
   }
   return `この便の荷物ではありません（${fmtDate(it.date)}・${it.driver ? (drv(it.driver)?.name || '担当なし') : '担当なし'}）`;
 }
@@ -688,13 +707,13 @@ function maintAlerts(no){
     ${due.map(d => `<div class="ma">${esc(d.alert)}<small>${esc(d.st.text)}</small></div>`).join('')}
     <div style="font-weight:400;font-size:12px;margin-top:4px">車両 ${esc(no)}・タップして整備記録をつける</div></div></button>`;
 }
-// ホーム：今夜積む宵積（明日の納期・送り区分が宵積）の行き先
+// ホーム：今日積む宵積の行き先
 function yoizumiCard(){
-  const ys = orderStops(stopsOf(TOMORROW, S.me).filter(s => s.kind === '宵積'));
+  const ys = orderStops(yoiStops(TODAY, S.me));
   const total = ys.reduce((a,s)=>a+s.kg,0);
   return `
   <div class="card stack yz">
-    <div style="font-size:17px;font-weight:700">宵積み ${fmtDate(TOMORROW)} 納期</div>
+    <div><div style="font-size:17px;font-weight:700">今日の宵積み</div><div class="k">${fmtDate(TODAY)} に積んで、次の配送日に届ける分</div></div>
     ${ys.length ? ys.map((s,i) => `
       <button class="stop flat" data-act="stop" data-key="${esc(s.key)}">
         <span class="no">${i+1}</span>
@@ -704,7 +723,7 @@ function yoizumiCard(){
           <span class="row" style="gap:6px;margin-top:4px;flex-wrap:wrap">${kindPill(s.kind)}<span class="meta">${s.orders.length > 1 ? `伝票${s.orders.length}件　` : ''}${esc(s.site)}</span></span>
         </span>
         <span class="wt">${kg(s.kg)}<small>kg・${s.items.length}品目</small></span>
-      </button>`).join('') : '<div class="k" style="padding:6px 0">今夜の宵積はありません</div>'}
+      </button>`).join('') : '<div class="k" style="padding:6px 0">今日の宵積はありません</div>'}
   </div>`;
 }
 const QUICK = ['了解しました','今から向かいます','少し遅れます','完了しました','電話ください'];
@@ -734,11 +753,10 @@ function chatBox(meId, tall){
 }
 function dStops(){
   S.d.date = TODAY;
-  // 納品＝今日の納期の分すべて（昨夜積んだ今日の宵積も今日届けるのでここ）
-  // 宵積＝明日の納期で、送り区分が「宵積」の分だけ（今夜積み込む）
-  const isY = s => s.kind === '宵積';
+  // 納品＝今日届ける分すべて（前の日に積んだ宵積も、今日届けるのでここ）
+  // 宵積＝今日積んで、次の配送日に届ける分
   const deliver = orderStops(stopsOf(TODAY, S.me));
-  const yTmr = orderStops(stopsOf(TOMORROW, S.me).filter(isY));
+  const yTmr = orderStops(yoiStops(TODAY, S.me));
   const isYTab = S.d.kindTab === 'yoizumi';
   const list = isYTab ? yTmr : deliver;
   const firstOpen = isYTab ? -1 : list.findIndex(s=>!s.done);
@@ -784,17 +802,18 @@ function cxBtn(kind, v, its, label){
   return on ? `<span class="row cxask" style="gap:6px;flex-wrap:wrap"><button class="mini danger" data-act="cxgo" ${id}>${n}件をキャンセルする</button><button class="mini" data-act="cxno">やめる</button></span>` : `<button class="mini" data-act="cxask" ${id}>${label}</button>`;
 }
 // 配送状況の下：その日のキャンセル（誰が・いつ）。荷主様だけ元に戻せる
-function cxBoard(date, yoi){
-  const xs = S.canceled.filter(i => i.date === date && onBoard(i, date, yoi)); if (!xs.length) return '';
-  const can = isShipper() && date >= TODAY, g = new Map();
+const cxOn = (date, yoi) => S.canceled.filter(i => yoi ? isYoi(i) && i.date === date : dueOf(i) === date && onBoard(i, date, false));
+function cxBoard(date, yoi, past){
+  const xs = cxOn(date, yoi); if (!xs.length) return '';
+  const can = isShipper() && !past, g = new Map();
   xs.forEach(i => { const k = `${i.dest}\n${i.order}`; (g.get(k) || g.set(k, []).get(k)).push(i); });
   return `<div class="card stack"><div class="row between" style="flex-wrap:wrap"><b>キャンセル ${xs.length}件</b>${isShipper() ? '' : '<span class="k">元に戻せるのは荷主様だけです</span>'}</div>
     ${[...g].sort((a,b) => a[0].localeCompare(b[0],'ja')).map(([k, its]) => `<div class="items"><div class="oh"><span><b style="color:var(--ink)">${esc(its[0].dest)}</b>・受注 <b class="on">${esc(its[0].order)}</b>${its[0].driver ? `・担当 ${esc(drv(its[0].driver)?.name ?? '')}` : ''}</span>${can && its.length > 1 ? `<button class="mini" data-act="cxback" data-k="${esc(k)}">この受注を元に戻す</button>` : ''}</div>
       ${its.sort((a,b) => a.line - b.line).map(i => `<div class="it"><span class="ln">${i.line}</span><span><span class="pn">${esc(i.product)}</span><span class="spec" style="display:block">${esc(i.cancel.at)}　${esc(i.cancel.by)}（${i.cancel.via === 'file' ? 'ファイルから消えた' : 'アプリで取り消し'}）</span>${can ? `<button class="mini" style="margin-top:4px" data-act="cxback" data-id="${esc(i.id)}">元に戻す</button>` : ''}</span><span class="q">${Number(i.qty).toLocaleString()}</span></div>`).join('')}</div>`).join('')}</div>`;
 }
-// ドライバー画面：自分の担当で、キャンセルになった荷物（今日の分と、今夜積む宵積）。もう積んだ分は目立たせる
+// ドライバー画面：自分の担当で、キャンセルになった荷物（今日届ける分と、今日積む宵積）。もう積んだ分は目立たせる
 function cxDriver(max = 99){
-  const xs = S.canceled.filter(i => i.driver === S.me && (i.date === TODAY || (i.date === TOMORROW && isYoi(i)))); if (!xs.length) return '';
+  const xs = S.canceled.filter(i => i.driver === S.me && (i.date === TODAY || dueOf(i) === TODAY)); if (!xs.length) return '';
   const on = i => (S.loads[cxKey(i)] || []).some(x => x.order === i.order && x.line === i.line);
   const n = xs.filter(on).length;
   return `<div class="card stack cxcard"><div class="row between"><b>キャンセル ${xs.length}件</b>${n ? `<span class="pill p-bad">積み込み済み ${n}件</span>` : ''}</div>
@@ -809,7 +828,7 @@ function cxOff(id){
   toast('照合の読み取りから外しました');
 }
 function dStopDetail(key){
-  const s = stopsOf(S.d.date).find(x=>x.key===key) || stopsOf(key.slice(0,10)).find(x=>x.key===key);
+  const s = stopByKey(key);
   if (!s) return '<div class="card">見つかりません</div>';
   return `
   <div class="card stack">
@@ -827,7 +846,7 @@ function dStopDetail(key){
   <div class="fixbar">${s.done ? `<button class="btn block" data-act="undo" data-key="${esc(s.key)}">完了を取り消す</button>` : `<button class="btn ok block" data-act="complete" data-key="${esc(s.key)}">${I.check}配達完了を報告</button>`}</div>`;
 }
 function dComplete(key){
-  const s = stopsOf(S.d.date).find(x=>x.key===key) || stopsOf(key.slice(0,10)).find(x=>x.key===key);   // 開いている間に日付が変わっても見つかるように
+  const s = stopByKey(key);   // 開いている間に日付が変わっても見つかる
   const f = S.d.form;
   if (!s) return '<div class="card">見つかりません</div>';
   return `
@@ -1285,7 +1304,7 @@ function dLoad(){
   const orders = [...new Set(rows.map(r => r.order))];
   return `
   <div class="card stack">
-    <span class="k">${tab === 'yoizumi' ? `${fmtDate(TOMORROW)} 納期の宵積（今夜積む分）` : `${fmtDate(TODAY)} 納期の納品（宵積の分は除く）`}</span>
+    <span class="k">${fmtDate(TODAY)} ${tab === 'yoizumi' ? 'に積む宵積（次の配送日に届ける分）' : 'の納品（宵積の分は除く）'}</span>
     <div class="row between" style="align-items:flex-end">
       <div><div class="k">照合できた行</div><div class="big">${done}<span style="font-size:18px;color:var(--muted)"> / ${rows.length}行</span></div></div>
       <div style="text-align:right"><div class="k">読み取ったラベル${nAtt ? '・添付用' : ''}</div><div style="font-size:22px;font-weight:700">${sc.length - nAtt}<small style="font-size:13px;color:var(--muted)"> 枚</small>${nAtt ? `<span style="font-size:15px;color:var(--muted)">・</span>${nAtt}<small style="font-size:13px;color:var(--muted)"> 枚</small>` : ''}</div></div>
@@ -1308,7 +1327,7 @@ function dLoad(){
           ${LabelCheck.isAtt(r, t) ? `<span class="q">添付用<small>そろった（数量 ${r.qty}）</small></span>` : `<span class="q">${got} / ${r.qty}<small>${s2 === 'done' ? 'そろった' : s2 === 'over' ? '多い' : s2 === 'part' ? `あと ${r.qty - got}` : 'まだ'}</small></span>`}
         </button>
         ${open ? `<div class="lc-man ${s2}"><span class="k">手で</span><input id="lc-q" type="number" inputmode="numeric" min="1" value="${Math.max(1, r.qty - got)}" aria-label="足す数"><button class="btn" data-act="ladd" data-id="${esc(id)}">追加</button><button class="btn" data-act="lundo" data-id="${esc(id)}">1つ取消</button></div>` : ''}`; }).join('')}
-    </div>`; }).join('') || `<div class="card" style="text-align:center;color:var(--muted)">${tab === 'yoizumi' ? '今夜積む宵積はありません' : '今日の納品はまだ振り分けられていません'}</div>`}
+    </div>`; }).join('') || `<div class="card" style="text-align:center;color:var(--muted)">${tab === 'yoizumi' ? '今日積む宵積はありません' : '今日の納品はまだ振り分けられていません'}</div>`}
   ${sc.length ? `<button class="chip" data-act="lreset" style="align-self:flex-start;${S.d.lconfirm ? 'color:var(--bad);border-color:var(--bad)' : ''}">${S.d.lconfirm ? 'もう一度押すと、この読み取りを全部消します' : `${LOADTAB[tab]}の読み取りをやり直す`}</button>` : ''}
   ${rows.length ? `<div class="fixbar"><button class="btn primary block" data-act="lscan">${I.scan}カメラで読み取る</button></div>` : ''}`;
 }
@@ -1349,36 +1368,36 @@ function renderDriver(){
 const keepNo = h => h.replace(/([0-9０-９]+(?:[-－‐ー−][0-9０-９]+)+)/g, '<span style="white-space:nowrap">$1</span>');
 // 過去2週間（昨日〜14日前）のうち、配送があった日（管理者・荷主様）。見るだけ
 const PAST_DAYS = 14;
-function pastDays(){
+function pastDays(yoi){
   const d = new Date(TODAY + 'T00:00:00'); d.setDate(d.getDate() - PAST_DAYS);
   const from = `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}`;
-  return [...new Set([...S.items, ...S.canceled].map(i => i.date))].filter(x => x >= from && x < TODAY).sort().reverse();
+  return [...new Set([...S.items, ...S.canceled].filter(i => !yoi || isYoi(i)).map(i => yoi ? i.date : dueOf(i)))].filter(x => x >= from && x < TODAY).sort().reverse();
 }
 // 配送状況の右上：今日・明日・過去2週間を1つにまとめた日付のプルダウン
-// 「配送状況」と「宵積み状況」は同じ画面を使う。宵積み状況＝送り区分が宵積の分だけ（最初は今夜積む分＝次の納期）
-// 配送状況＝今日までは宵積も入れて全部（昨夜積んだ分も今日届けるので。ドライバーの「納品」と同じ）、明日から先は宵積を除く
+// 「配送状況」と「宵積み状況」は同じ画面を使う。宵積み状況＝その日に積む宵積だけ（最初は今日積む分）
+// 配送状況＝その日に届ける分（前の日に積んだ宵積も入る。ドライバーの「納品」と同じ）。明日から先は宵積を除く
 const yoiPage = () => S.a.page === 'yoi';
-const boardDate = (y = yoiPage()) => y ? (S.a.ydate || TOMORROW) : S.a.date;
-const onBoard = (x, date, y = yoiPage()) => y ? x.kind === '宵積' : date <= TODAY || x.kind !== '宵積';
-const boardStops = (date, y = yoiPage()) => stopsOf(date).filter(s => onBoard(s, date, y));
+const boardDate = (y = yoiPage()) => y ? (S.a.ydate || TODAY) : S.a.date;
+const onBoard = (x, date, y = yoiPage()) => y ? isYoi(x) : date <= TODAY || !isYoi(x);
+const boardStops = (date, y = yoiPage()) => y ? yoiStops(date) : stopsOf(date).filter(s => onBoard(s, date, y));
 // 宵積の積み込みの照合：全部の行がそろった軒数を出す
-const loadedRows = s => { if (!s.driver) return 0; const t = tallyOf('yoizumi', s.driver); return s.items.filter(r => ['done','over'].includes(LabelCheck.stateOf(r, t))).length; };
+const loadedRows = s => { if (!s.driver || s.date !== TODAY) return 0; const t = tallyOf('yoizumi', s.driver); return s.items.filter(r => ['done','over'].includes(LabelCheck.stateOf(r, t))).length; };
 function datePick(date){
-  const days = pastDays(), op = (x, t) => `<option value="${x}" ${x === date ? 'selected' : ''}>${t}${fmtDate(x)}</option>`;
+  const days = pastDays(yoiPage()), op = (x, t) => `<option value="${x}" ${x === date ? 'selected' : ''}>${t}${fmtDate(x)}</option>`;
   const other = date !== TODAY && date !== TOMORROW && !days.includes(date) ? op(date, '') : '';
-  return `<select id="board-date" class="${date === (yoiPage() ? TOMORROW : TODAY) ? '' : 'moved'}" aria-label="${yoiPage() ? '宵積み状況' : '配送状況'}の日付">${op(TODAY, '今日 ')}${op(TOMORROW, '明日 ')}${other}${days.length ? `<optgroup label="過去2週間">${days.map(x => op(x, '')).join('')}</optgroup>` : ''}</select>`;
+  return `<select id="board-date" class="${date === TODAY ? '' : 'moved'}" aria-label="${yoiPage() ? '宵積み状況' : '配送状況'}の日付">${op(TODAY, '今日 ')}${op(TOMORROW, '明日 ')}${other}${days.length ? `<optgroup label="過去2週間">${days.map(x => op(x, '')).join('')}</optgroup>` : ''}</select>`;
 }
 function aBoard(){
-  const yoi = yoiPage(), date = boardDate(), past = date < TODAY, tonight = yoi && date > TODAY;   // tonight＝これから積む宵積
-  const all = boardStops(date), yn = !yoi && date > TODAY ? boardStops(date, true).length : 0;
+  const yoi = yoiPage(), date = boardDate(), past = (yoi ? dueOf({kind:'宵積', date}) : date) < TODAY, tonight = yoi && date >= TODAY;   // tonight＝これから積む宵積。前の日に積んだ宵積は、届ける日が過ぎるまで past にしない
+  const all = boardStops(date), yn = !yoi && date > TODAY ? stopsOf(date).filter(isYoi).length : 0;
   const shown = S.a.driver==='all' ? all : S.a.driver==='none' ? all.filter(s=>!s.driver) : all.filter(s=>s.driver===S.a.driver);
   const unassigned = all.filter(s=>!s.driver).length;
   return `
   <div class="row between" style="flex-wrap:wrap;gap:10px"><div class="row" style="gap:12px;flex-wrap:wrap"><h2>${yoi ? '宵積み状況' : '配送状況'}</h2><button class="btn primary" style="min-height:38px;padding:6px 14px" data-act="apage" data-page="add" ${yoi ? 'data-yoi="1"' : ''}>＋ ${yoi ? '宵積追加' : '納品追加'}</button></div>
     ${datePick(date)}</div>
-  ${yoi ? `<div class="k">${fmtDate(date)} 納期の宵積${tonight ? '（今夜積む分）' : date === TODAY ? '（昨夜積んで、今日届ける分）' : ''}</div>` : yn ? `<div class="k">宵積 ${yn}軒は <button class="mini-link" style="font-size:inherit" data-act="apage" data-page="yoi">宵積み状況</button> にあります</div>` : ''}
+  ${yoi ? `<div class="k">${fmtDate(date)} に積む宵積（${tonight ? '次の配送日に届ける分' : `${fmtDate(dueOf({kind:'宵積', date}))} に届ける分`}）</div>` : yn ? `<div class="k">宵積 ${yn}軒は <button class="mini-link" style="font-size:inherit" data-act="apage" data-page="yoi">宵積み状況</button> にあります</div>` : ''}
   <div class="dcards">
-    ${S.drivers.map(d => { const mine = all.filter(s => s.driver === d.id), left = mine.filter(s => tonight ? loadedRows(s) < s.items.length : !s.done), p = {total:mine.length, done:mine.length - left.length, kg:left.reduce((a,s) => a + s.kg, 0)}, lic =   /* 今夜積む宵積は、照合が済んだ軒数と、まだの分の重さ */ isShipper() ? null : licenseState(d);   /* 免許の期限は社内の話なので、荷主様には出さない */ return `
+    ${S.drivers.map(d => { const mine = all.filter(s => s.driver === d.id), left = mine.filter(s => tonight ? loadedRows(s) < s.items.length : !s.done), p = {total:mine.length, done:mine.length - left.length, kg:left.reduce((a,s) => a + s.kg, 0)}, lic =   /* これから積む宵積は、照合が済んだ軒数と、まだの分の重さ */ isShipper() ? null : licenseState(d);   /* 免許の期限は社内の話なので、荷主様には出さない */ return `
       <div class="dcard" role="button" tabindex="0" style="${S.a.driver===d.id?'border-color:var(--accent)':''}" data-act="afilter" data-id="${d.id}">
         <div class="row between"><b>${esc(d.name)}</b><span class="k">車両 ${esc(d.vehicle||'未登録')}</span></div>
         ${d.tel ? `<a class="dtel" href="tel:${esc(d.tel.replace(/[^\d+]/g,''))}" aria-label="${esc(d.name)}さんに電話する ${esc(d.tel)}">${I.phone}${esc(d.tel)}</a>` : `<span class="dtel none">${I.phone}電話番号 未登録</span>`}
@@ -1406,10 +1425,11 @@ function aBoard(){
       <div class="row" style="gap:16px;flex-wrap:wrap;margin-bottom:8px"><span class="k">品目 ${s.items.length}・合計 <b style="color:var(--ink)">${kg(s.kg)} kg</b></span>${s.tel?`<span class="k">電話 <b style="color:var(--ink)">${esc(s.tel)}</b></span>`:''}${s.code?`<span class="k">送り先コード ${esc(s.code)}</span>`:''}${isShipper() && !past ? cxBtn('stop', s.key, s.items, 'この届け先を全部キャンセル') : ''}</div>
       <div class="bitems">${stopItems(s, isShipper() && !past)}</div></td></tr>` : ''}`; }).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted)">該当なし</td></tr>'}</tbody>
   </table></div>
-  ${cxBoard(date, yoi)}`;
+  ${cxBoard(date, yoi, past)}`;
 }
 /* ---------- 親：納品追加 ---------- */
 const blankAdd = () => ({date:S.a.date === TOMORROW ? TOMORROW : TODAY, driver:'', dest:'', addr1:'', addr2:'', tel:'', kind:'納品', site:'', by:'', lines:[{product:'', len:'', qty:'', kg:''}]});
+const addDay = kind => kind === '宵積' ? '積む日（届けるのは次の配送日）' : '配達日';
 function aAdd(){
   const f = S.a.add || (S.a.add = blankAdd());
   const inp = (k, label, ph, req, type='text') => `<label class="f">${label}${req?' <span class="req">必須</span>':''}<input class="inp" data-af="${k}" type="${type}" placeholder="${esc(ph)}" value="${esc(f[k])}"></label>`;
@@ -1417,7 +1437,7 @@ function aAdd(){
   <div class="row between" style="flex-wrap:wrap;gap:10px"><h2>納品追加</h2><span class="k">急な追加分を入力します。データを取り込み直しても消えません。</span></div>
   <div class="card stack" style="gap:14px">
     <div class="fgrid">
-      <label class="f">配達日 <span class="req">必須</span><select class="inp" data-af="date"><option value="${TODAY}" ${f.date===TODAY?'selected':''}>今日 ${fmtDate(TODAY)}</option><option value="${TOMORROW}" ${f.date===TOMORROW?'selected':''}>明日 ${fmtDate(TOMORROW)}</option></select></label>
+      <label class="f"><span><span id="add-day">${addDay(f.kind)}</span> <span class="req">必須</span></span><select class="inp" data-af="date"><option value="${TODAY}" ${f.date===TODAY?'selected':''}>今日 ${fmtDate(TODAY)}</option><option value="${TOMORROW}" ${f.date===TOMORROW?'selected':''}>明日 ${fmtDate(TOMORROW)}</option></select></label>
       ${isShipper() ? '<div class="f">担当ドライバー<div class="k" style="padding:10px 0">運送会社が決めます</div></div>' : `<label class="f">担当ドライバー<select class="inp" data-af="driver"><option value="">あとで決める（未割り当て）</option>${S.drivers.map(d=>`<option value="${d.id}" ${f.driver===d.id?'selected':''}>${esc(d.name)}</option>`).join('')}</select></label>`}
       <label class="f">区分<select class="inp" data-af="kind">${['納品','納品直送','宵積','引取'].map(k=>`<option ${f.kind===k?'selected':''}>${k}</option>`).join('')}</select></label>
     </div>
@@ -1451,9 +1471,9 @@ function saveAdd(){
   const added = [];
   lines.forEach((l, i) => added.push({id:`${uid}-${i+1}`, date:f.date, order, line:i+1, dest:f.dest.trim(), code:'', site:f.site.trim(), by:f.by.trim(), addr1:f.addr1.trim(), addr2:f.addr2.trim(), tel:f.tel.trim(), kind:f.kind, area:'', thick:'', color:'', product:l.product.trim(), len:num(l.len), qty:num(l.qty), kg:num(l.kg), driver:isShipper() ? '' : f.driver, status:'配送中', doneAt:'', manual:true, ...(CL() ? {manualBy:Cloud.email} : {})}));
   S.items.push(...added); if (CL()) Cloud.setItems(added);
-  toast(`${f.dest.trim()} を${f.date===TODAY?'今日':'明日'}の配達リストに追加しました`);
+  toast(`${f.dest.trim()} を${f.date===TODAY?'今日':'明日'}の${f.kind === '宵積' ? '宵積' : '配達リスト'}に追加しました`);
   S.a.driver = 'all'; S.a.add = null;
-  if (f.kind === '宵積' && f.date > TODAY){ S.a.page = 'yoi'; S.a.ydate = null; } else { S.a.date = f.date; S.a.page = 'board'; }
+  if (f.kind === '宵積'){ S.a.page = 'yoi'; S.a.ydate = f.date === TODAY ? null : f.date; } else { S.a.date = f.date; S.a.page = 'board'; }
 }
 
 // 取り込むファイルの列。NEED＝これがないと取り込めない（ない行はキャンセルになるので、列が欠けたファイルは止める）
@@ -1471,7 +1491,7 @@ function aImport(){
   </div>
   ${S.real && !cl ? `<div class="card stack" style="font-size:14px;border-color:var(--ok)">
     <div class="row between"><b>今は取り込んだデータで動いています</b><span class="pill p-ok">今日 ${fmtDate(TODAY)}</span></div>
-    <div class="k">${esc(S.real.file)}（${esc(S.real.at)} に取り込み）・宵積は ${fmtDate(TOMORROW)} 納期の分</div>
+    <div class="k">${esc(S.real.file)}（${esc(S.real.at)} に取り込み）</div>
     <button class="btn" data-act="resetcsv" style="align-self:flex-start">${S.a.confirmReset ? 'もう一度押すと、取り込んだデータを消してダミーに戻します' : '試作のダミーデータに戻す'}</button>
   </div>` : ''}
   <label class="drop" id="drop">
@@ -1591,7 +1611,7 @@ const chatFrom = () => isShipper() ? Cloud.email : (S.view === 'admin' || (CL() 
 function renderAdmin(){
   if (isShipper() ? !SHIPPER_PAGES.includes(S.a.page) : CL() && S.a.page === 'import') S.a.page = 'board';
   const showP = p => !CL() || (isShipper() ? SHIPPER_PAGES.includes(p) : p !== 'import');
-  const unassigned = boardStops(S.a.date < TODAY ? TODAY : S.a.date, false).filter(s=>!s.driver).length, yUn = boardStops(TOMORROW, true).filter(s=>!s.driver).length;
+  const unassigned = boardStops(S.a.date < TODAY ? TODAY : S.a.date, false).filter(s=>!s.driver).length, yUn = boardStops(TODAY, true).filter(s=>!s.driver).length;
   const page = {board:aBoard, yoi:aBoard, add:aAdd, chat:()=>`<h2>連絡チャット</h2><div class="k">ドライバーのスマホのホームに出るチャットと同じものです。${isShipper() ? `「荷主様（${esc(Cloud.name)}）」` : '「管理」'}として送信します。</div>${chatBox(chatMe(), true)}`, import:aImport, records:aRecords, master:aMaster}[S.a.page]();
   return `<div class="admin">
     <nav class="side" aria-label="管理メニュー"><div class="brand">前陸運送 運行管理</div>
@@ -1655,7 +1675,7 @@ async function readCSV(file){
 }
 const pad2d = n => String(n).padStart(2, '0');
 const localDate = d => `${d.getFullYear()}-${pad2d(d.getMonth() + 1)}-${pad2d(d.getDate())}`;
-// 今日＝本当の今日。明日（宵積を積む先）＝今日より後で、データにあるいちばん近い納期（なければ暦の明日）
+// 今日＝本当の今日。明日＝今日より後で、データにあるいちばん近い納期（なければ暦の明日）
 function useRealDates(){
   const now = new Date(), t = localDate(now), next = new Date(now); next.setDate(next.getDate() + 1);
   const ds = [...new Set(S.items.map(i => i.date))].sort();
@@ -1772,7 +1792,7 @@ app.addEventListener('change', e => { const el = e.target;
     if (f.day !== TODAY && f.meter === cur) f.meter = null; else if (f.day === TODAY && !f.meter) f.meter = cur;
     render(); return; }
   if (el.id === 'board-date'){ if (yoiPage()) S.a.ydate = el.value; else S.a.date = el.value; S.a.cx = null; render(); return; }
-  if (el.id === 'rec-driver'){ S.a.recDriver = el.value; render(); return; } if (el.dataset.af && S.a.add) S.a.add[el.dataset.af] = el.value; });
+  if (el.id === 'rec-driver'){ S.a.recDriver = el.value; render(); return; } if (el.dataset.af && S.a.add){ S.a.add[el.dataset.af] = el.value; if (el.dataset.af === 'kind') document.getElementById('add-day').textContent = addDay(el.value); } });
 // 日付のプルダウンを開いたまま放っておくと、新しい配送状況が画面に出てこないので、30秒で選択を外す
 app.addEventListener('focusin', e => { const el = e.target; if (el.id === 'board-date') setTimeout(() => { if (document.activeElement === el) el.blur(); }, 30000); });
 document.getElementById('me-wrap').addEventListener('click', e => {
@@ -1843,7 +1863,7 @@ app.addEventListener('click', e => {
     else { for (let i = arr.length - 1; i >= 0; i--) if (arr[i].order === order && arr[i].line === Number(line)){ saveLoads({del:arr.splice(i, 1)[0]}); break; } }
   }
   else if (a === 'lreset'){ if (S.d.lconfirm){ S.loads[loadKey()] = []; saveLoads({clear:true}); S.d.lconfirm = false; toast('やり直しました'); } else { S.d.lconfirm = true; } }
-  else if (a === 'stop'){ S.d.screen = {type:'stop', key:b.dataset.key}; if (b.dataset.key.startsWith(TOMORROW)) S.d.date = TOMORROW; }
+  else if (a === 'stop'){ S.d.screen = {type:'stop', key:b.dataset.key}; }
   else if (a === 'settime'){ const d = new Date(Date.now() - Number(b.dataset.min) * 60000); S.d.form.time = `${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`; }
   else if (a === 'complete'){ S.d.form = {time: now()}; S.d.screen = {type:'complete', key:b.dataset.key}; }
   else if (a === 'clearsign'){ S.d.form.signed = false; S.d.form.signData = null; }
@@ -1896,7 +1916,7 @@ app.addEventListener('click', e => {
   else if (a === 'apage'){
     if (b.dataset.page !== S.a.page && ['board','yoi'].includes(b.dataset.page)){ S.a.driver = 'all'; if (b.dataset.page === 'yoi') S.a.ydate = null; }
     if (b.dataset.page === 'add' && S.a.add && !S.a.add.dest && !S.a.add.lines.some(l => l.product)) S.a.add = null;   // まだ何も書いていなければ、新しく始める
-    if (b.dataset.yoi) Object.assign(S.a.add || (S.a.add = blankAdd()), {kind:'宵積', date:TOMORROW});   // 宵積み状況からの追加は、宵積・次の納期から始める
+    if (b.dataset.yoi) Object.assign(S.a.add || (S.a.add = blankAdd()), {kind:'宵積', date:TODAY});   // 宵積み状況からの追加は、宵積・今日積む分から始める
     S.a.page = b.dataset.page; S.a.confirmDel = null; S.a.cx = null; if (S.a.page === 'import' && S.a.importResult?.applied) S.a.importResult = null; }
   else if (a === 'rectab'){ S.a.recTab = b.dataset.t; }
   else if (a === 'stamp'){ doStamp(b.dataset.coll, [b.dataset.id], true); }
@@ -1919,7 +1939,7 @@ app.addEventListener('click', e => {
   else if (a === 'cxask'){ S.a.cx = {kind:b.dataset.kind, v:b.dataset.v}; }
   else if (a === 'cxno'){ S.a.cx = null; }
   else if (a === 'cxgo'){ S.a.cx = null; if (isShipper()) Cloud.cancelItems(cxList(b.dataset.kind, b.dataset.v)); }
-  else if (a === 'cxback'){ if (isShipper()) Cloud.restoreItems(S.canceled.filter(i => b.dataset.id ? i.id === b.dataset.id : i.date === boardDate() && onBoard(i, i.date) && `${i.dest}\n${i.order}` === b.dataset.k)); }
+  else if (a === 'cxback'){ if (isShipper()) Cloud.restoreItems((b.dataset.id ? S.canceled.filter(i => i.id === b.dataset.id) : cxOn(boardDate(), yoiPage()).filter(i => `${i.dest}\n${i.order}` === b.dataset.k))); }
   else if (a === 'cxoff'){ cxOff(b.dataset.id); }
   else if (a === 'askdel'){ S.a.confirmDel = b.dataset.key; }
   else if (a === 'canceldel'){ S.a.confirmDel = null; }
@@ -1936,7 +1956,7 @@ app.addEventListener('click', e => {
 if (window.matchMedia('(min-width: 1000px)').matches && location.hash === '#admin') S.view = 'admin';
 // 本番：Firebaseにログインして共有データで動く。?demo を付けたときだけ、ログインなしのダミーデータで動く
 if (window.Cloud && window.FIREBASE_CONFIG && !/[?&]demo\b/.test(location.search)){
-  Cloud.start({S, render, toast, get TODAY(){ return TODAY; }, get TOMORROW(){ return TOMORROW; }, setDates(t, tm){ TODAY = t; TOMORROW = tm; KEEP_FROM = addMonths(t, -36); }, pruneMaint, stopKey, chatPost});
+  Cloud.start({S, render, toast, get TODAY(){ return TODAY; }, get TOMORROW(){ return TOMORROW; }, setDates(t, tm){ TODAY = t; TOMORROW = tm; KEEP_FROM = addMonths(t, -36); }, pruneMaint, stopKey, dueOf, chatPost});
 } else render();
 })();
 </script>

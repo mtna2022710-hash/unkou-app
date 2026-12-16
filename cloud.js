@@ -8,7 +8,8 @@
 'use strict';
 const CFG = window.FIREBASE_CONFIG;
 const KEEP_MONTHS = 36;   // 記録はすべて3年残す
-const WINDOW_DAYS = 7;    // 配送データを画面に読み込むのは、7日前から先の分だけ（ドライバー）。CSVの取り込みも同じ（読み込み回数の節約）
+const WINDOW_DAYS = 7;    // 取り込みで受け付けるのは、7日前から先の分だけ
+const DRIVER_DAYS = 10;   // ドライバーの画面に読み込む配送データ：10日前から先（読み込み回数の節約。長い休みの前に積んだ宵積も入るように）
 const PAST_DAYS = 14;     // 管理者・荷主様は、配送状況で過去2週間分も見られる
 const REC_DAYS = 40;      // 点呼・給油・報告を画面に読み込むのは40日分（管理画面の「この1ヶ月」用）
 const CHAT_MAX = 300;     // チャットは新しい300件を読み込む
@@ -137,7 +138,7 @@ function enter() {
     ready.members = true; rerender();
   }, e => A.toast('メンバーを読み込めません：' + errText(e))));
 
-  unsubs.push(db.collection('items').where('date', '>=', daysAgo(C.role === 'driver' ? WINDOW_DAYS : PAST_DAYS)).onSnapshot(qs => {
+  unsubs.push(db.collection('items').where('date', '>=', daysAgo(C.role === 'driver' ? DRIVER_DAYS : PAST_DAYS)).onSnapshot(qs => {
     const all = qs.docs.map(d => ({ ...d.data(), id: d.id })), off = i => i.cancel && i.status !== '完了';   // 届け終わった行は、届けた方を優先
     S.items = all.filter(i => !off(i)); S.canceled = all.filter(off);   // キャンセルの行は軒数・重さ・照合に入れない
     setDates(first); first = false;
@@ -180,7 +181,7 @@ function enter() {
 
   if (C.role === 'admin') prune();
 }
-// 今日＝本当の今日。明日（宵積を積む先）＝今日より後で、データにあるいちばん近い納期（なければ暦の明日）
+// 今日＝本当の今日。明日＝今日より後で、データにあるいちばん近い納期（なければ暦の明日）
 function setDates(first) {
   const t = ymd(new Date()), n = new Date(); n.setDate(n.getDate() + 1);
   const ds = [...new Set([...A.S.items, ...A.S.canceled].map(i => i.date))].sort();
@@ -378,7 +379,7 @@ function notice(parts) {
   const out = [];
   parts.forEach(([title, items]) => {
     const by = new Map();
-    items.filter(i => i.date >= A.TODAY).forEach(i => (by.get(i.date) || by.set(i.date, []).get(i.date)).push(i));
+    items.filter(i => A.dueOf(i) >= A.TODAY).forEach(i => (by.get(i.date) || by.set(i.date, []).get(i.date)).push(i));
     [...by.keys()].sort().forEach(d => {
       const ls = by.get(d).sort((a, b) => String(a.dest).localeCompare(String(b.dest), 'ja') || String(a.order).localeCompare(String(b.order)) || a.line - b.line);
       out.push([`【${title}】${Number(d.slice(5, 7))}/${Number(d.slice(8))}`,
@@ -412,7 +413,7 @@ function setArea(a, id) {
   Object.entries(before || {}).forEach(([k, v]) => { if (!(areaKey(k) in map)) map[areaKey(k)] = v; });
   map[a] = id; S.areas = map;
   db.collection('meta').doc('areas').set({ map, by: C.name, at: stampNow() }).catch(e => { S.areas = before; A.toast('保存できませんでした：' + errText(e)); A.render(); });
-  const ch = id ? S.items.filter(i => !i.driver && i.date >= A.TODAY && i.status !== '完了' && areaKey(i.area) === a) : [];
+  const ch = id ? S.items.filter(i => !i.driver && A.dueOf(i) >= A.TODAY && i.status !== '完了' && areaKey(i.area) === a) : [];
   ch.forEach(i => i.driver = id); if (ch.length) C.updateItems(ch, ['driver']);
   const who = S.drivers.find(d => d.id === id);
   A.toast(who ? `${a}の担当を${who.name}さんにしました${ch.length ? `（未割り当ての${ch.length}品目にも入れました）` : ''}` : `${a}の担当を外しました`);
