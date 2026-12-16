@@ -3,7 +3,7 @@ rules_version = '2';
 // members/{メール} に登録された人だけが読み書きできる。役割ごとにできることを分ける
 //   admin   ＝ 管理者：なんでもできる
 //   driver  ＝ ドライバー：自分の担当の「完了」、自分の照合・給油・報告・点検、チャットだけ書ける（点呼は運行管理者・補助者がとる）
-//   shipper ＝ 荷主の事務：配送ボードを見る・配送を手で追加・連絡チャット・CSVの取り込み（担当の割り振りはできない）
+//   shipper ＝ 荷主の事務：配送状況を見る・配送を手で追加・連絡チャット・データの取り込みとキャンセル（担当の割り振りはできない）
 service cloud.firestore {
   match /databases/{database}/documents {
     function email() { return request.auth.token.email.lower(); }
@@ -32,15 +32,24 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // 配送データ。ファイルの取り込みとキャンセルは荷主だけ（追加・キャンセルの責任は荷主）。管理者は担当・完了と、手入力の分だけ
+    // キャンセルの印（cancel）：付けられるのは、まだ届けていない行に、自分の名前で
+    function sameCancel() { return request.resource.data.get('cancel', null) == resource.data.get('cancel', null); }
+    function cancelOk() {
+      return sameCancel() || request.resource.data.get('cancel', null) == null
+        || (resource.data.status != '完了' && request.resource.data.cancel.email == email());
+    }
     match /items/{id} {
       allow read: if isMember();
       // 荷主が手で追加する分は、担当なし・自分の名前で
-      allow create: if isAdmin() || (isShipper() && (request.resource.data.get('manual', false) != true
-        || (request.resource.data.driver == '' && request.resource.data.manualBy == email())));
-      // 荷主が消せるのは、CSVの分と、自分が手で追加した分だけ
-      allow delete: if isAdmin() || (isShipper() && (resource.data.get('manual', false) != true || resource.data.get('manualBy', '') == email()));
-      allow update: if isAdmin()
-        || (isShipper() && (request.resource.data.driver == resource.data.driver || resource.data.driver == ''))
+      allow create: if (isAdmin() && request.resource.data.get('manual', false) == true)
+        || (isShipper() && (request.resource.data.get('manual', false) != true
+          || (request.resource.data.driver == '' && request.resource.data.manualBy == email())));
+      // 消せるのは手入力の分だけ（荷主は自分の分）。取り込んだ分は消さずにキャンセルの印。管理者は3年より古い分も消せる（自動の片づけ）
+      allow delete: if (isAdmin() && (resource.data.get('manual', false) == true || int(resource.data.date[0:4]) <= request.time.year() - 3))
+        || (isShipper() && resource.data.get('manual', false) == true && resource.data.get('manualBy', '') == email());
+      allow update: if (isAdmin() && sameCancel())
+        || (isShipper() && cancelOk() && (request.resource.data.driver == resource.data.driver || resource.data.driver == ''))
         || (isDriver() && resource.data.driver == email()
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'doneAt', 'upd']));
     }
@@ -83,7 +92,7 @@ service cloud.firestore {
 
     match /meta/{id} {
       allow read: if isMember();
-      allow write: if isAdmin() || isShipper();
+      allow write: if isAdmin() || (isShipper() && id == 'import');   // 方面ごとの担当（areas）は管理者だけ
     }
   }
 }

@@ -1,6 +1,6 @@
 /* Firebase（みんなで共有するデータ置き場）とのやりとり
    ・ログイン（メール＋パスワード）。members/{メール} に登録された人だけ使える
-   ・担当（役割）：admin＝管理者 / driver＝ドライバー / shipper＝荷主の事務（配送状況を見る・納品追加・連絡チャット・CSV取り込み）
+   ・担当（役割）：admin＝管理者 / driver＝ドライバー / shipper＝荷主の事務（配送状況を見る・納品追加・連絡チャット・データの取り込みとキャンセル）
    ・共有するもの：配送データ（items）、積み込みの照合（loads）、メンバー（members）、
      点呼（rollcalls）・アルコール検知器の写真（photos）・給油（fuels）・報告（reports）・整備記録（maint）・日常点検（dailychecks）・帰庫報告（returns）・連絡チャット（chat）
    ・どの記録も3年より古いものは消す（管理者がログインした時に1日1回） */
@@ -103,13 +103,13 @@ async function login() {
 /* ---------- ログイン後：データの受け取りを始める ---------- */
 function enter() {
   const S = A.S;
-  S.real = null; S.items = []; S.loads = {}; S.drivers = []; S.staff = []; S.vehicles = [];
+  S.real = null; S.items = []; S.canceled = []; S.areas = null; S.loads = {}; S.drivers = []; S.staff = []; S.vehicles = [];
   S.rollcalls = []; S.fuels = []; S.reports = []; S.maint = []; S.dailychecks = []; S.returns = []; S.dc = null; S.rc = null; S.chat = []; S.lastRead = {}; chatReady = false;
   if (S.d) { S.d.screen = null; S.d.form = {}; S.d.tab = 'home'; }   // 前の人の画面を引き継がない
   try { S.loadStats = JSON.parse(localStorage.getItem('mu.loadstats') || '{}'); } catch (e) { S.loadStats = {}; }
   S.view = C.role === 'driver' ? 'driver' : 'admin';
   if (C.role === 'driver') S.me = C.email;
-  if (C.role === 'shipper' || !['board', 'add', 'import', 'records', 'master'].includes(S.a.page)) S.a.page = 'board';
+  if (C.role === 'shipper' || !['board', 'add', 'records', 'master'].includes(S.a.page)) S.a.page = 'board';
   let first = true, firstMembers = true;
   document.body.dataset.role = C.role;
 
@@ -134,10 +134,14 @@ function enter() {
   }, e => A.toast('メンバーを読み込めません：' + errText(e))));
 
   unsubs.push(db.collection('items').where('date', '>=', daysAgo(C.role === 'driver' ? WINDOW_DAYS : PAST_DAYS)).onSnapshot(qs => {
-    S.items = qs.docs.map(d => ({ ...d.data(), id: d.id }));
+    const all = qs.docs.map(d => ({ ...d.data(), id: d.id })), off = i => i.cancel && i.status !== '完了';   // 届け終わった行は、届けた方を優先
+    S.items = all.filter(i => !off(i)); S.canceled = all.filter(off);   // キャンセルの行は軒数・重さ・照合に入れない
     setDates(first); first = false;
     ready.items = true; rerender();
   }, e => A.toast('配送データを読み込めません：' + errText(e))));
+
+  // 方面ごとの担当（取り込みのとき、新しい行に自動で担当を入れる）
+  if (C.role !== 'driver') unsubs.push(db.collection('meta').doc('areas').onSnapshot(d => { S.areas = (d.exists && d.data().map) || {}; rerender(); }, () => {}));
 
   // 照合の記録。ドライバーは自分の分だけ、管理者は全員分
   const lq = C.role === 'driver' ? db.collection('loads').where('driver', '==', C.email) : db.collection('loads').where('date', '>=', daysAgo(1));
@@ -175,7 +179,7 @@ function enter() {
 // 今日＝本当の今日。明日（宵積を積む先）＝今日より後で、データにあるいちばん近い納期（なければ暦の明日）
 function setDates(first) {
   const t = ymd(new Date()), n = new Date(); n.setDate(n.getDate() + 1);
-  const ds = [...new Set(A.S.items.map(i => i.date))].sort();
+  const ds = [...new Set([...A.S.items, ...A.S.canceled].map(i => i.date))].sort();
   const tm = ds.find(d => d > t) || ymd(n);
   const changed = t !== A.TODAY;
   A.setDates(t, tm);
@@ -285,37 +289,99 @@ C.saveLoad = (key, change) => {
     .then(end, e => { end(); A.toast('照合を保存できませんでした：' + errText(e)); });
 };
 
-/* ---------- CSV取り込み（荷主のCSV → みんなの配送データ） ---------- */
-C.importCSV = async function (r) {
-  const S = A.S, cutoff = daysAgo(WINDOW_DAYS);
-  const rows = r.parsed.filter(p => p.date >= cutoff);
-  const byName = new Map(S.drivers.map(d => [nameKey(d.name), d.id]));
-  const existing = new Map(S.items.filter(i => !i.manual).map(i => [i.id, i]));
-  const seen = new Set(), unknown = new Set(), ops = [];
-  rows.forEach(p => {
-    let id = docId(`${p.date}_${p.order}_${p.line}`), n = 2;
-    while (seen.has(id)) id = docId(`${p.date}_${p.order}_${p.line}_${n++}`);
+/* ---------- 配送データの取り込み（荷主様のExcel・CSV → みんなの配送データ）：荷主様だけ ----------
+   ファイルは「その日の全部」が入っている約束。ファイルにない行はキャンセルの印を付ける（データは消さない） */
+const stampNow = () => { const d = new Date(); return `${ymd(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const areaKey = a => String(a || '').normalize('NFKC').replace(/\s/g, '');
+const placeKey = it => A.stopKey({ ...it, driver: '', driverName: '' });   // 担当に関係なく、同じ日・同じ届け先
+const BODY_KEYS = ['date', 'order', 'line', 'dest', 'code', 'site', 'by', 'addr1', 'addr2', 'tel', 'kind', 'area', 'thick', 'color', 'product', 'len', 'qty', 'kg'];
+// 取り込むと何が変わるかを調べる（まだ何も書き換えない）
+C.planImport = function (r) {
+  const S = A.S, cutoff = daysAgo(WINDOW_DAYS), rows = r.parsed.filter(p => p.date >= cutoff);
+  const byName = new Map(S.drivers.map(d => [nameKey(d.name), d.id])), has = new Set(S.drivers.map(d => d.id));
+  const every = [...S.items, ...S.canceled], existing = new Map(every.filter(i => !i.manual).map(i => [i.id, i])), offIds = new Set(S.canceled.map(i => i.id));
+  const atPlace = new Map();   // 同じ届け先にもう決まっている担当
+  S.items.forEach(i => { if (i.driver) { const k = placeKey(i); (atPlace.get(k) || atPlace.set(k, new Set()).get(k)).add(i.driver); } });
+  const areas = Object.fromEntries(Object.entries(S.areas || {}).map(([k, v]) => [areaKey(k), v]));
+  const guess = p => { const s = atPlace.get(placeKey(p)); if (s && s.size === 1) return [...s][0]; const a = areas[areaKey(p.area)]; return a && has.has(a) ? a : ''; };
+  const p = { rows: rows.length, skipped: r.parsed.length - rows.length, added: [], changed: [], revived: [], canceled: [], kept: [], blocked: [], unknown: new Set(), noDriver: 0, ops: [] };
+  const seen = new Set(), oldDates = new Set([...existing.values()].map(i => i.date));
+  rows.forEach(q => {
+    let id = docId(`${q.date}_${q.order}_${q.line}`), n = 2;
+    while (seen.has(id)) id = docId(`${q.date}_${q.order}_${q.line}_${n++}`);
     seen.add(id);
-    const ex = existing.get(id), match = p.driverName ? byName.get(nameKey(p.driverName)) || '' : '';
-    if (p.driverName && !match) unknown.add(p.driverName);
-    const done = ex && ex.status === '完了';
-    const doc = { ...p, driverName: p.driverName || '', driver: (ex && ex.driver) || match, status: done ? '完了' : p.status, doneAt: done ? ex.doneAt : p.doneAt, manual: false };
-    if (ex && ITEM_KEYS.every(k => String(ex[k] ?? '') === String(doc[k] ?? ''))) return;   // 変わっていない行は送らない
-    ops.push(['set', id, pick(doc, ITEM_KEYS)]);
+    const ex = existing.get(id), match = q.driverName ? byName.get(nameKey(q.driverName)) || '' : '';
+    if (q.driverName && !match) p.unknown.add(q.driverName);
+    if (ex && offIds.has(id) && ex.cancel.via !== 'file') { p.blocked.push(ex); return; }   // アプリでキャンセルした行は、古いファイルで復活させない
+    const driver = (ex && ex.driver) || match || guess(q);
+    if (!driver) p.noDriver++;
+    if (!ex) {
+      const doc = { ...q, driverName: q.driverName || '', driver, manual: false };
+      p.ops.push(['set', id, pick(doc, ITEM_KEYS)]); p.added.push(doc); return;
+    }
+    const up = {};   // 変わった所だけ送る（同じ時にドライバーが押した「完了」を上書きしない）
+    BODY_KEYS.forEach(k => { if (String(ex[k] ?? '') !== String(q[k] ?? '')) up[k] = q[k] ?? ''; });
+    const body = Object.keys(up).length > 0;
+    if (!ex.driver && driver) up.driver = driver;
+    if (q.status === '完了' && ex.status !== '完了') { up.status = '完了'; up.doneAt = q.doneAt || ''; }
+    if (offIds.has(id)) { up.cancel = firebase.firestore.FieldValue.delete(); p.revived.push({ ...ex, ...q, id }); }
+    else if (body) p.changed.push(q);
+    if (Object.keys(up).length) p.ops.push(['update', id, up]);
   });
-  const dates = new Set(rows.map(p => p.date));
-  const gone = [...existing.values()].filter(i => dates.has(i.date) && !seen.has(i.id));   // CSVから消えた行
-  gone.forEach(i => ops.push(['delete', i.id]));
+  // ファイルにない行＝キャンセル。過ぎた日と、届け終わった行はそのまま
+  const dates = new Set(rows.map(q => q.date));
+  existing.forEach((i, id) => {
+    if (!dates.has(i.date) || i.date < A.TODAY || seen.has(id) || offIds.has(id)) return;
+    if (i.status === '完了') { p.kept.push(i); return; }
+    p.canceled.push(i); p.ops.push(['update', id, { cancel: cancelMark('file') }]);
+  });
+  p.notify = p.added.filter(q => oldDates.has(q.date));   // その日の最初の取り込みでは、追加のお知らせを流さない
+  const manual = new Map(S.items.filter(i => i.manual).map(i => [placeKey(i), i.dest]));
+  p.twice = [...new Set(p.added.map(q => manual.get(placeKey(q))).filter(Boolean))];   // 「納品追加」と同じ届け先
+  return p;
+};
+C.importCSV = async function (r) {
   r.busy = true; A.render();
   try {
-    await commit(ops);
-    db.collection('meta').doc('import').set({ file: r.name, at: `${ymd(new Date())} ${pad(new Date().getHours())}:${pad(new Date().getMinutes())}`, by: C.name, rows: rows.length }).catch(() => {});
+    if (!A.S.areas) { const d = await db.collection('meta').doc('areas').get(); A.S.areas = (d.exists && d.data().map) || {}; }
+    const p = C.planImport(r);
+    await commit(p.ops);
+    db.collection('meta').doc('import').set({ file: r.name, at: stampNow(), by: C.name, rows: p.rows }).catch(() => {});
+    notice([['キャンセル', p.canceled], ['キャンセル取り消し', p.revived], ['追加', p.notify]]);
     r.applied = true;
-    r.result = { rows: rows.length, written: ops.length - gone.length, deleted: gone.length, skipped: r.parsed.length - rows.length, unknown: [...unknown] };
-    A.toast(`${rows.length}行を取り込みました`);
+    r.result = { rows: p.rows, added: p.added.length, changed: p.changed.length, canceled: p.canceled.length, revived: p.revived.length, kept: p.kept.length, blocked: p.blocked.length, skipped: p.skipped, noDriver: p.noDriver, twice: p.twice, unknown: [...p.unknown] };
+    A.toast(`${p.rows}行を取り込みました`);
   } catch (e) { r.error = errText(e); }
   r.busy = false; A.render();
 };
+
+/* ---------- キャンセル・元に戻す：荷主様だけ（守りのルールでも止めている） ---------- */
+const cancelMark = via => ({ by: C.name, email: C.email, at: stampNow(), via });
+C.cancelItems = items => items.length && commit(items.map(i => ['update', i.id, { cancel: cancelMark('app') }]))
+  .then(() => { notice([['キャンセル', items]]); A.toast(`${items.length}件をキャンセルにしました`); }).catch(() => {});
+C.restoreItems = items => items.length && commit(items.map(i => ['update', i.id, { cancel: firebase.firestore.FieldValue.delete() }]))
+  .then(() => { notice([['キャンセル取り消し', items]]); A.toast(`${items.length}件を元に戻しました`); }).catch(() => {});
+
+// 連絡チャットに1通で流す。キャンセル＝送り先・受注番号-行番号・商品名・入り数／追加＝送り先・商品名・入り数。今日から先の分だけ
+const NOTICE_MAX = 20;
+function notice(parts) {
+  const out = [];
+  parts.forEach(([title, items]) => {
+    const by = new Map();
+    items.filter(i => i.date >= A.TODAY).forEach(i => (by.get(i.date) || by.set(i.date, []).get(i.date)).push(i));
+    [...by.keys()].sort().forEach(d => {
+      const ls = by.get(d).sort((a, b) => String(a.dest).localeCompare(String(b.dest), 'ja') || String(a.order).localeCompare(String(b.order)) || a.line - b.line);
+      out.push([`【${title}】${Number(d.slice(5, 7))}/${Number(d.slice(8))}`,
+        ...ls.slice(0, NOTICE_MAX).map(i => '・' + [i.dest, title === '追加' ? '' : `${i.order}-${i.line}`, i.product, `入り数${i.qty}`].filter(Boolean).join('　')),
+        ...(ls.length > NOTICE_MAX ? [`ほか${ls.length - NOTICE_MAX}件`] : [])].join('\n'));
+    });
+  });
+  if (out.length) { A.chatPost(out.join('\n\n')); A.render(); }
+}
+
+/* ---------- 方面ごとの担当：管理者だけが決める ---------- */
+C.saveAreas = map => db.collection('meta').doc('areas').set({ map, by: C.name, at: stampNow() });
+C.areaKey = areaKey;
 
 /* ---------- 3年より古い記録を消す（管理者・1日1回） ---------- */
 async function prune() {
@@ -389,7 +455,7 @@ C.membersHTML = function () {
   const f = C.form || (C.form = blank()), rows = C.members;
   const roleSel = (attr, v) => `<select class="inp" ${attr}>${Object.entries(ROLE).map(([k, n]) => `<option value="${k}" ${v === k ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
   return `<h2>従業員・車両</h2>
-  <div class="k">ここに登録した人だけがアプリにログインできます。担当で見られる画面が変わります（荷主様は配送状況を見る・納品追加・連絡チャット・CSV取り込みだけ）。</div>
+  <div class="k">ここに登録した人だけがアプリにログインできます。担当で見られる画面が変わります（荷主様は配送状況を見る・納品追加・連絡チャット・データの取り込みとキャンセルだけ）。</div>
   <div class="tblwrap"><table><thead><tr><th>氏名</th><th>メールアドレス</th><th>担当</th><th>役職</th><th>担当車両</th><th>電話番号</th><th>免許証の有効期限</th><th></th></tr></thead><tbody>
   ${rows.map(m => C.edit && C.edit.email === m.email ? `<tr>
       <td><input class="inp" data-ce="name" value="${esc(C.edit.name)}"></td><td>${esc(m.email)}</td>

@@ -128,6 +128,12 @@ tr.bdetail td{background:var(--sunk);white-space:normal}
 .bitems .items{flex:0 0 auto;width:max-content;min-width:300px}
 .bitems .it{grid-template-columns:22px max-content auto;gap:8px 16px}
 .bitems .it .spec{white-space:nowrap}
+.it.cxl{background:var(--bad-soft)}
+.it.cxl .pn,.it.cxl .spec,.it.cxl .q{text-decoration:line-through;color:var(--muted)}
+.it .mini,.oh .mini{margin-top:4px}
+.cxcard{border-color:var(--bad)}
+.cxr{display:flex;justify-content:space-between;align-items:center;gap:10px;border-top:1px solid var(--line);padding-top:8px;font-size:14px}
+.cxr .pill{flex:none}
 .it .ln{font-size:12px;color:var(--muted);padding-top:2px}
 .it .pn{font-weight:700}
 .it .spec{font-size:12px;color:var(--muted)}
@@ -395,7 +401,8 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script src="maps-config.js?v=2"></script>
 <script src="firebase-config.js?v=1"></script>
-<script src="cloud.js?v=19"></script>
+<script src="xls.js?v=1"></script>
+<script src="cloud.js?v=20"></script>
 <script>
 (() => {
 // 試作のダミーデータは 11/25 の想定。本物のCSVを取り込んだら、本当の今日の日付で動く（useRealDates）
@@ -427,7 +434,7 @@ const I = {
 const S = {
   view:'driver', me:'d1',
   d:{tab:'home', date:TODAY, screen:null, form:{}, loadTab:'deliver', lopen:null, lconfirm:false},
-  loads:{}, loadStats:{},
+  loads:{}, loadStats:{}, canceled:[], areas:null,
   a:{page:'board', date:TODAY, driver:'all'},
   drivers:[
     {id:'d1', name:'山田 一郎', vehicle:'1155', license:'2028-09-15', role:'ドライバー'},
@@ -624,11 +631,13 @@ function loadRows(tab = S.d.loadTab, me = S.me){
 const loadKey = (tab = S.d.loadTab, me = S.me) => `${tab === 'yoizumi' ? TOMORROW : TODAY}|${me}|${tab}`;
 const loadScans = (tab, me) => (S.loads[loadKey(tab, me)] ||= []);
 // change＝今回変わった1件（{add}・{del}・{clear}）。共有データには、その1件だけを送る
-function saveLoads(change){ if (CL()){ Cloud.saveLoad(loadKey(), change); try { localStorage.setItem('mu.loadstats', JSON.stringify(S.loadStats)); } catch(e){} return; } try { localStorage.setItem('mu.loads', JSON.stringify({loads:S.loads, stats:S.loadStats})); } catch(e){} }
+function saveLoads(change, key = loadKey()){ if (CL()){ Cloud.saveLoad(key, change); try { localStorage.setItem('mu.loadstats', JSON.stringify(S.loadStats)); } catch(e){} return; } try { localStorage.setItem('mu.loads', JSON.stringify({loads:S.loads, stats:S.loadStats})); } catch(e){} }
 try { const v = JSON.parse(localStorage.getItem('mu.loads') || '{}'); S.loads = v.loads || {}; S.loadStats = v.stats || {}; } catch(e){}
 // 対象にない荷物を読んだときの言い方
 function loadMiss(r){
   const same = S.items.filter(it => it.order === r.order);
+  const cx = !same.some(x => x.line === r.line) && S.canceled.find(x => x.order === r.order && x.line === r.line);
+  if (cx) return `キャンセルの荷物です。積まないでください（${cx.dest}）`;
   if (!same.length) return `データにない受注番号です（${r.order}）`;
   const it = same.find(x => x.line === r.line);
   if (!it) return `行${r.line} はこの受注番号の伝票にありません`;
@@ -661,6 +670,7 @@ function dHome(){
     </div>
     <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="${p.total}" aria-valuenow="${p.done}"><i style="width:${p.total? p.done/p.total*100 : 0}%"></i></div>
   </div>
+  ${cxDriver(3)}
   ${yoizumiCard()}
   ${chatBox(S.me)}`;
 }
@@ -733,6 +743,7 @@ function dStops(){
     </div>
     <span class="k">${list.length}軒・${kg(list.reduce((a,s)=>a+s.kg,0))}kg</span>
   </div>
+  ${cxDriver()}
   ${list.length ? list.map((s,i) => `
     <button class="stop ${s.done?'is-done':''} ${i===firstOpen && S.d.date===TODAY?'is-next':''}" data-act="stop" data-key="${esc(s.key)}">
       <span class="no">${s.done ? I.check.replace('<svg','<svg width="18" height="18"') : i+1}</span>
@@ -745,11 +756,49 @@ function dStops(){
     </button>`).join('') : `<div class="card" style="text-align:center;color:var(--muted)">${S.d.kindTab==='yoizumi' ? '宵積の届け先はありません' : '納品の届け先はまだありません'}</div>`}`;
 }
 // 届け先の商品の一覧（受注ごと）。スマホの届け先画面と配送状況で同じものを使う
-const stopItems = s => s.orders.map(o => { const its = s.items.filter(i=>i.order===o); const f0 = its[0]; return `
+// cx＝荷主様のキャンセルのボタンを出す
+const stopItems = (s, cx) => {
+  const off = S.canceled.filter(i => stopKey(i) === s.key), row = (it, x) => `<div class="it ${x ? 'cxl' : ''}"><span class="ln">${it.line}</span><span><span class="pn">${esc(it.product)}</span><span class="spec" style="display:block">${[it.color, it.thick, it.len?`長さ ${Number(it.len).toLocaleString()}mm`:''].filter(Boolean).map(esc).join('・')}</span>${x ? '<span class="pill p-bad">キャンセル</span>' : cx ? cxBtn('item', it.id, [it], 'キャンセル') : ''}</span><span class="q">${Number(it.qty).toLocaleString()}<small>${kg(it.kg)}kg</small></span></div>`;
+  return [...new Set([...s.orders, ...off.map(i => i.order)])].map(o => { const its = s.items.filter(i=>i.order===o), xs = off.filter(i=>i.order===o), f0 = its[0] || xs[0]; return `
   <div class="items">
-    <div class="oh"><span>受注 ${esc(o)}${f0.dest!==s.dest?`・${esc(f0.dest.replace(s.dest,'').trim() || f0.dest)}`:''}${f0.site?`・${esc(f0.site)}`:''}${f0.by?`・${esc(f0.by)}`:''}</span><span>${kg(its.reduce((a,b)=>a+Number(b.kg||0),0))} kg</span></div>
-    ${its.map(it => `<div class="it"><span class="ln">${it.line}</span><span><span class="pn">${esc(it.product)}</span><span class="spec" style="display:block">${[it.color, it.thick, it.len?`長さ ${Number(it.len).toLocaleString()}mm`:''].filter(Boolean).map(esc).join('・')}</span></span><span class="q">${Number(it.qty).toLocaleString()}<small>${kg(it.kg)}kg</small></span></div>`).join('')}
+    <div class="oh"><span>受注 ${esc(o)}${f0.dest!==s.dest?`・${esc(f0.dest.replace(s.dest,'').trim() || f0.dest)}`:''}${f0.site?`・${esc(f0.site)}`:''}${f0.by?`・${esc(f0.by)}`:''}${cx && its.length > 1 ? `<br>${cxBtn('order', s.key + '\n' + o, its, 'この受注をキャンセル')}` : ''}</span><span>${kg(its.reduce((a,b)=>a+Number(b.kg||0),0))} kg</span></div>
+    ${its.map(it => row(it)).join('')}${xs.map(it => row(it, true)).join('')}
   </div>`; }).join('');
+};
+/* ---------- キャンセル（荷主様だけ）：届け先ごと・受注番号ごと・商品ごと ----------
+   手入力の分（納品追加）は今までどおり「手入力分を削除」で消す。届け終わった分はキャンセルできない */
+const cxAble = its => its.filter(i => !i.manual && i.status !== '完了');
+const cxList = (kind, v) => cxAble(S.items.filter(i => kind === 'item' ? i.id === v : kind === 'order' ? stopKey(i) + '\n' + i.order === v : stopKey(i) === v));
+function cxBtn(kind, v, its, label){
+  const n = cxAble(its).length; if (!n) return '';
+  const id = `data-kind="${kind}" data-v="${esc(v)}"`, on = S.a.cx && S.a.cx.kind === kind && S.a.cx.v === v;
+  return on ? `<span class="row cxask" style="gap:6px;flex-wrap:wrap"><button class="mini danger" data-act="cxgo" ${id}>${n}件をキャンセルする</button><button class="mini" data-act="cxno">やめる</button></span>` : `<button class="mini" data-act="cxask" ${id}>${label}</button>`;
+}
+// 配送状況の下：その日のキャンセル（誰が・いつ）。荷主様だけ元に戻せる
+function cxBoard(date){
+  const xs = S.canceled.filter(i => i.date === date); if (!xs.length) return '';
+  const can = isShipper() && date >= TODAY, g = new Map();
+  xs.forEach(i => { const k = `${i.dest}\n${i.order}`; (g.get(k) || g.set(k, []).get(k)).push(i); });
+  return `<div class="card stack"><div class="row between" style="flex-wrap:wrap"><b>キャンセル ${xs.length}件</b>${isShipper() ? '' : '<span class="k">元に戻せるのは荷主様だけです</span>'}</div>
+    ${[...g].sort((a,b) => a[0].localeCompare(b[0],'ja')).map(([k, its]) => `<div class="items"><div class="oh"><span><b style="color:var(--ink)">${esc(its[0].dest)}</b>・受注 ${esc(its[0].order)}${its[0].driver ? `・担当 ${esc(drv(its[0].driver)?.name ?? '')}` : ''}</span>${can && its.length > 1 ? `<button class="mini" data-act="cxback" data-k="${esc(k)}">この受注を元に戻す</button>` : ''}</div>
+      ${its.sort((a,b) => a.line - b.line).map(i => `<div class="it"><span class="ln">${i.line}</span><span><span class="pn">${esc(i.product)}</span><span class="spec" style="display:block">${esc(i.cancel.at)}　${esc(i.cancel.by)}（${i.cancel.via === 'file' ? 'ファイルから消えた' : 'アプリで取り消し'}）</span>${can ? `<button class="mini" style="margin-top:4px" data-act="cxback" data-id="${esc(i.id)}">元に戻す</button>` : ''}</span><span class="q">${Number(i.qty).toLocaleString()}</span></div>`).join('')}</div>`).join('')}</div>`;
+}
+// ドライバー画面：自分の担当で、キャンセルになった荷物（今日の分と、今夜積む宵積）。もう積んだ分は目立たせる
+function cxDriver(max = 99){
+  const xs = S.canceled.filter(i => i.driver === S.me && (i.date === TODAY || (i.date === TOMORROW && isYoi(i)))); if (!xs.length) return '';
+  const on = i => (S.loads[cxKey(i)] || []).some(x => x.order === i.order && x.line === i.line);
+  const n = xs.filter(on).length;
+  return `<div class="card stack cxcard"><div class="row between"><b>キャンセル ${xs.length}件</b>${n ? `<span class="pill p-bad">積み込み済み ${n}件</span>` : ''}</div>
+    ${xs.sort((a,b) => Number(on(b)) - Number(on(a)) || a.date.localeCompare(b.date) || String(a.dest).localeCompare(String(b.dest),'ja') || String(a.order).localeCompare(String(b.order)) || a.line - b.line).slice(0, Math.max(max, n)).map(i => `<div class="cxr"><div><b>${esc(i.dest)}</b><span class="k" style="display:block">${fmtDate(i.date)}${isYoi(i) ? '・宵積' : ''}・${esc(i.order)}-${i.line}</span>${esc(i.product)}　入り数${Number(i.qty).toLocaleString()}</div>${on(i) ? `<span class="stack" style="gap:6px;align-items:flex-end;flex:none"><span class="pill p-bad">降ろしてください</span><button class="mini" data-act="cxoff" data-id="${esc(i.id)}">降ろした</button></span>` : '<span class="pill p-muted">積まない</span>'}</div>`).join('')}
+    ${xs.length > Math.max(max, n) ? `<button class="mini" style="align-self:flex-start" data-act="tab" data-tab="stops">ほか${xs.length - Math.max(max, n)}件を見る</button>` : ''}</div>`;
+}
+const cxKey = i => `${i.date}|${S.me}|${isYoi(i) ? 'yoizumi' : 'deliver'}`;   // その荷物を照合した記録の場所
+// 積んだ後でキャンセルになった荷物を降ろした：照合の読み取りから外す
+function cxOff(id){
+  const i = S.canceled.find(x => x.id === id), arr = i && S.loads[cxKey(i)]; if (!arr) return;
+  arr.filter(x => x.order === i.order && x.line === i.line).forEach(x => { arr.splice(arr.indexOf(x), 1); saveLoads({del:x}, cxKey(i)); });
+  toast('照合の読み取りから外しました');
+}
 function dStopDetail(key){
   const s = stopsOf(S.d.date).find(x=>x.key===key) || stopsOf(TODAY).find(x=>x.key===key) || stopsOf(TOMORROW).find(x=>x.key===key);
   if (!s) return '<div class="card">見つかりません</div>';
@@ -1236,6 +1285,7 @@ function dLoad(){
     ${over ? `<span class="pill p-bad" style="align-self:flex-start">数が多い行 ${over}件</span>` : ''}
   </div>
   <div class="lc-tabs" role="group" aria-label="納品と宵積の切替">${['deliver','yoizumi'].map(k => `<button data-act="ltab" data-k="${k}" aria-pressed="${tab === k}">${LOADTAB[k]}<small>${loadRows(k).length}行</small></button>`).join('')}</div>
+  ${cxDriver()}
   ${orders.map(o => {
     const ls = rows.filter(r => r.order === o).sort((a,b) => a.line - b.line), f = ls[0], ok = ls.filter(r => st(r) === 'done').length;
     return `<div class="items lc-o">
@@ -1292,7 +1342,7 @@ const PAST_DAYS = 14;
 function pastDays(){
   const d = new Date(TODAY + 'T00:00:00'); d.setDate(d.getDate() - PAST_DAYS);
   const from = `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}`;
-  return [...new Set(S.items.map(i => i.date))].filter(x => x >= from && x < TODAY).sort().reverse();
+  return [...new Set([...S.items, ...S.canceled].map(i => i.date))].filter(x => x >= from && x < TODAY).sort().reverse();
 }
 // 配送状況の右上：今日・明日・過去2週間を1つにまとめた日付のプルダウン
 function datePick(date){
@@ -1308,6 +1358,7 @@ function aBoard(){
   return `
   <div class="row between" style="flex-wrap:wrap;gap:10px"><div class="row" style="gap:12px;flex-wrap:wrap"><h2>配送状況</h2><button class="btn primary" style="min-height:38px;padding:6px 14px" data-act="apage" data-page="add">＋ 納品追加</button></div>
     ${datePick(date)}</div>
+  ${CL() && !isShipper() && S.areas && !Object.keys(S.areas).length ? `<button class="alert" data-act="apage" data-page="master">${I.warn}<div style="flex:1"><b>方面ごとの担当がまだ決まっていません</b><div style="font-weight:400;font-size:13px">決めておくと、荷主様が取り込んだ時に担当が自動で入ります。タップして決める</div></div></button>` : ''}
   <div class="dcards">
     ${S.drivers.map(d => { const p = progress(date, d.id), lic = isShipper() ? null : licenseState(d);   /* 免許の期限は社内の話なので、荷主様には出さない */ return `
       <div class="dcard" role="button" tabindex="0" style="${S.a.driver===d.id?'border-color:var(--accent)':''}" data-act="afilter" data-id="${d.id}">
@@ -1334,9 +1385,10 @@ function aBoard(){
       <td>${esc(s.kind)}</td><td class="num">${s.items.length}</td><td class="num">${kg(s.kg)} kg</td>
       <td>${isShipper() || past ? (s.driver ? esc(drv(s.driver)?.name ?? '') : '<span class="pill p-bad">未割り当て</span>') : `<select class="${s.driver?'':'unassigned'}" data-assign="${esc(s.key)}" aria-label="ドライバー"><option value="">未割り当て</option>${S.drivers.map(d=>`<option value="${d.id}" ${d.id===s.driver?'selected':''}>${esc(d.name)}</option>`).join('')}</select>`}</td>
     </tr>${op ? `<tr class="bdetail"><td colspan="7">
-      <div class="row" style="gap:16px;flex-wrap:wrap;margin-bottom:8px"><span class="k">品目 ${s.items.length}・合計 <b style="color:var(--ink)">${kg(s.kg)} kg</b></span>${s.tel?`<span class="k">電話 <b style="color:var(--ink)">${esc(s.tel)}</b></span>`:''}${s.code?`<span class="k">送り先コード ${esc(s.code)}</span>`:''}</div>
-      <div class="bitems">${stopItems(s)}</div></td></tr>` : ''}`; }).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted)">該当なし</td></tr>'}</tbody>
-  </table></div>`;
+      <div class="row" style="gap:16px;flex-wrap:wrap;margin-bottom:8px"><span class="k">品目 ${s.items.length}・合計 <b style="color:var(--ink)">${kg(s.kg)} kg</b></span>${s.tel?`<span class="k">電話 <b style="color:var(--ink)">${esc(s.tel)}</b></span>`:''}${s.code?`<span class="k">送り先コード ${esc(s.code)}</span>`:''}${isShipper() && !past ? cxBtn('stop', s.key, s.items, 'この届け先を全部キャンセル') : ''}</div>
+      <div class="bitems">${stopItems(s, isShipper() && !past)}</div></td></tr>` : ''}`; }).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted)">該当なし</td></tr>'}</tbody>
+  </table></div>
+  ${cxBoard(date)}`;
 }
 /* ---------- 親：納品追加 ---------- */
 const blankAdd = () => ({date:S.a.date === TOMORROW ? TOMORROW : TODAY, driver:'', dest:'', addr1:'', addr2:'', tel:'', kind:'納品', site:'', by:'', lines:[{product:'', len:'', qty:'', kg:''}]});
@@ -1344,7 +1396,7 @@ function aAdd(){
   const f = S.a.add || (S.a.add = blankAdd());
   const inp = (k, label, ph, req, type='text') => `<label class="f">${label}${req?' <span class="req">必須</span>':''}<input class="inp" data-af="${k}" type="${type}" placeholder="${esc(ph)}" value="${esc(f[k])}"></label>`;
   return `
-  <div class="row between" style="flex-wrap:wrap;gap:10px"><h2>納品追加</h2><span class="k">急な追加分を入力します。CSVを取り込み直しても消えません。</span></div>
+  <div class="row between" style="flex-wrap:wrap;gap:10px"><h2>納品追加</h2><span class="k">急な追加分を入力します。データを取り込み直しても消えません。</span></div>
   <div class="card stack" style="gap:14px">
     <div class="fgrid">
       <label class="f">配達日 <span class="req">必須</span><select class="inp" data-af="date"><option value="${TODAY}" ${f.date===TODAY?'selected':''}>今日 ${fmtDate(TODAY)}</option><option value="${TOMORROW}" ${f.date===TOMORROW?'selected':''}>明日 ${fmtDate(TOMORROW)}</option></select></label>
@@ -1385,34 +1437,81 @@ function saveAdd(){
   S.a.date = f.date; S.a.driver = 'all'; S.a.add = null; S.a.page = 'board';
 }
 
-const CSV_COLS = ['納期','受注番号','発注者','摘要','送り先コード','送り先名','送り先住所1','送り先住所2','電話番号','送り区分名称','運送会社名称','行番号','板厚名','色名','商品名','商品長さ','数量2','重量 (kg)','担当ドライバー','手動割振','配送ステータス','完了日時'];
+// 取り込むファイルの列。NEED＝これがないと取り込めない（ない行はキャンセルになるので、列が欠けたファイルは止める）
+const CSV_COLS = ['納期','受注番号','行番号','送り先名','送り先住所1','商品名','数量2','発注者','摘要','送り先コード','送り先住所2','電話番号','送り区分名称','運送会社名称','板厚名','色名','商品長さ','重量'];
+const CSV_NEED = CSV_COLS.slice(0, 7);
 const WINDOW_NOTE = '7日より前の納期の分は取り込みません。';
 function aImport(){
-  const r = S.a.importResult;
+  const r = S.a.importResult, cl = CL(), bad = r ? r.missing.filter(c => CSV_NEED.includes(c)) : [];
+  const p = cl && r && r.rows && !bad.length && !r.applied && !r.busy ? Cloud.planImport(r) : null;
+  const num = (t, n, c) => `<span><span class="k">${t}</span><br><b style="font-size:22px;${n && c ? `color:var(--${c})` : ''}">${n}</b></span>`;
   return `
   <h2>配送データの取り込み</h2>
   <div class="card stack" style="font-size:14px">
     <b>やり方</b>
-    <div>荷主のアプリで「配送データ(全期間)」を開き、<b>CSV出力</b>で書き出したファイルをここに入れます。荷主のデータは見るだけで、書き換えません。</div>
-    ${CL() ? `<div class="k">取り込むと、ドライバーみんなのスマホと配送状況に反映されます。${WINDOW_NOTE}アプリで決めた担当と完了は、取り込み直しても消えません。</div>` : '<div class="k">試作版では、ファイルはこのブラウザの中だけで読み込みます。どこにも送信されません。</div>'}
+    <div>配送データの<b>Excel（.xls）</b>を、そのままここに入れてください。今までのCSVも使えます。</div>
+    ${cl ? `<div class="alert">${I.warn}<div>必ず<b>その日の全部</b>が入ったファイルを入れてください。<br>ファイルに入っていない荷物は<b>キャンセル</b>になり、連絡チャットに流れます。</div></div>
+    <div class="k">決まった担当・配達の完了・「納品追加」の分は、取り込み直しても消えません。間違えた時は、全部入りのファイルを入れ直すと元に戻ります。${WINDOW_NOTE}</div>` : '<div class="k">試作版では、ファイルはこのブラウザの中だけで読み込みます。どこにも送信されません。</div>'}
   </div>
-  ${S.real && !CL() ? `<div class="card stack" style="font-size:14px;border-color:var(--ok)">
-    <div class="row between"><b>今は本物のCSVで動いています</b><span class="pill p-ok">今日 ${fmtDate(TODAY)}</span></div>
+  ${S.real && !cl ? `<div class="card stack" style="font-size:14px;border-color:var(--ok)">
+    <div class="row between"><b>今は取り込んだデータで動いています</b><span class="pill p-ok">今日 ${fmtDate(TODAY)}</span></div>
     <div class="k">${esc(S.real.file)}（${esc(S.real.at)} に取り込み）・宵積は ${fmtDate(TOMORROW)} 納期の分</div>
-    <button class="btn" data-act="resetcsv" style="align-self:flex-start">${S.a.confirmReset ? 'もう一度押すと、取り込んだCSVを消してダミーに戻します' : '試作のダミーデータに戻す'}</button>
+    <button class="btn" data-act="resetcsv" style="align-self:flex-start">${S.a.confirmReset ? 'もう一度押すと、取り込んだデータを消してダミーに戻します' : '試作のダミーデータに戻す'}</button>
   </div>` : ''}
   <label class="drop" id="drop">
-    <b style="font-size:16px">CSVファイルをここにドロップ</b><span class="k">または</span><span class="btn">ファイルを選ぶ</span>
-    <input id="csv-in" type="file" accept=".csv,text/csv" hidden>
+    <b style="font-size:16px">ファイルをここにドロップ</b><span class="k">または</span><span class="btn">ファイルを選ぶ</span>
+    <input id="csv-in" type="file" accept=".xls,.xlsx,.csv,text/csv,application/vnd.ms-excel" hidden>
   </label>
   ${r ? `<div class="card stack">
-    <div class="row between"><b>${esc(r.name)}</b>${r.missing.length?`<span class="pill p-warn">足りない列 ${r.missing.length}</span>`:'<span class="pill p-ok">列はすべてそろっています</span>'}</div>
-    <div class="row" style="gap:24px;flex-wrap:wrap"><span><span class="k">行（品目）</span><br><b style="font-size:22px">${r.rows}</b></span><span><span class="k">届け先</span><br><b style="font-size:22px">${r.stops}</b></span><span><span class="k">日付</span><br><b>${esc(r.dates.join('、'))}</b></span></div>
-    <div class="checks">${CSV_COLS.map(c=>`<span>${r.missing.includes(c)?'<span class="bad-t">×</span>':'<span class="ok-t">✓</span>'}${esc(c)}</span>`).join('')}</div>
-    ${r.applied ? `<span class="pill p-ok" style="align-self:flex-start">取り込みました。配送状況とドライバー画面に反映済み</span>${r.result ? `<div class="k">新しく入れた・変わった行 ${r.result.written}／CSVから消えた行 ${r.result.deleted}${r.result.skipped ? `／7日より前で取り込まなかった行 ${r.result.skipped}` : ''}</div>${r.result.unknown.length ? `<div class="alert">${I.warn}<div>CSVの担当ドライバー名で、メンバーにいない人がいます：<b>${esc(r.result.unknown.join('、'))}</b><br>「従業員・車両」で同じ名前で登録するか、配送状況で担当を選んでください。</div></div>` : ''}` : ''}`
+    <div class="row between" style="flex-wrap:wrap"><b>${esc(r.name)}</b>${r.fail ? '<span class="pill p-bad">読めません</span>' : bad.length ? `<span class="pill p-bad">足りない列 ${bad.length}</span>` : '<span class="pill p-ok">読めました</span>'}</div>
+    ${r.fail ? `<div class="alert">${I.warn}<div>${esc(r.fail)}</div></div>` : `
+    <div class="row" style="gap:24px;flex-wrap:wrap">${num('行（品目）', r.rows)}${num('届け先', r.stops)}<span><span class="k">納期</span><br><b>${r.dates.map(d => /^\d{4}-/.test(d) && d.length === 10 ? fmtDate(d) : esc(d)).join('、')}</b></span></div>
+    ${bad.length ? `<div class="alert">${I.warn}<div>この列が見つからないので、取り込めません：<b>${esc(bad.join('、'))}</b></div></div>` : r.missing.length ? `<div class="k">ファイルにない列（空のまま入ります）：${esc(r.missing.join('、'))}</div>` : ''}
+    ${r.badRows ? `<div class="alert">${I.warn}<div>納期か受注番号が読めない行が ${r.badRows}行あります。この行は入りません。</div></div>` : ''}
+    ${p ? `<div class="row" style="gap:24px;flex-wrap:wrap">${num('追加', p.added.length, 'ok')}${num('キャンセル', p.canceled.length, 'bad')}${num('内容の変更', p.changed.length)}${p.revived.length ? num('キャンセル取り消し', p.revived.length) : ''}</div>
+      ${p.canceled.length * 2 > p.rows ? `<div class="alert">${I.warn}<div>キャンセルが多いです。その日の<b>全部</b>が入ったファイルか、確かめてください。</div></div>` : ''}` : ''}
+    ${r.applied ? `<span class="pill p-ok" style="align-self:flex-start">取り込みました。配送状況とドライバー画面に反映済み</span>${r.result ? importDone(r.result) : ''}`
       : r.error ? `<div class="alert">${I.warn}<div>取り込めませんでした：${esc(r.error)}</div></div><button class="btn primary" data-act="applycsv">もう一度取り込む</button>`
-      : `<button class="btn primary" data-act="applycsv" ${r.rows && !r.busy ?'':'disabled'}>${r.busy ? '取り込み中…' : 'この内容で取り込む'}</button>`}
+      : `<button class="btn primary" data-act="applycsv" ${r.rows && !r.busy && !bad.length ?'':'disabled'}>${r.busy ? '取り込み中…' : 'この内容で取り込む'}</button>`}`}
   </div>` : ''}`;
+}
+function importDone(x){
+  const warn = h => `<div class="alert">${I.warn}<div>${h}</div></div>`;
+  return `<div class="k">${[`追加 ${x.added}行`, `キャンセル ${x.canceled}行`, `内容の変更 ${x.changed}行`, x.revived ? `キャンセル取り消し ${x.revived}行` : '', x.kept ? `ファイルにないけど配達済みなので残した行 ${x.kept}` : '', x.skipped ? `7日より前で取り込まなかった行 ${x.skipped}` : ''].filter(Boolean).join('／')}</div>
+    ${x.noDriver ? `<div class="k">担当がまだ決まっていない行 ${x.noDriver}（運送会社が決めます）</div>` : ''}
+    ${x.blocked ? warn(`アプリでキャンセルした荷物が、このファイルに ${x.blocked}行入っていました。キャンセルのままにしています。<br>元に戻すときは、配送状況の下の「キャンセル」から戻してください。`) : ''}
+    ${x.twice.length ? warn(`「納品追加」で手入力した届け先と同じ所があります：<b>${esc(x.twice.join('、'))}</b><br>同じ荷物が2重になっていたら、配送状況で手入力分を削除してください。`) : ''}
+    ${x.unknown.length ? warn(`ファイルの担当ドライバー名で、アプリに登録がない人がいます：<b>${esc(x.unknown.join('、'))}</b>`) : ''}`;
+}
+/* ---------- 方面ごとの担当（管理者）：荷主様が取り込んだ時、新しい行に担当を自動で入れる ---------- */
+function areaList(){
+  const seen = new Map();   // 方面 → 担当ごとの軒数（最近の配送から）
+  stopsAll().forEach(s => { const a = Cloud.areaKey(s.area); if (!a) return; const m = seen.get(a) || seen.set(a, {}).get(a); if (s.driver) m[s.driver] = (m[s.driver] || 0) + 1; });
+  Object.keys(S.areas || {}).forEach(a => { if (!seen.has(a)) seen.set(a, {}); });
+  return [...seen].sort((a,b) => a[0].localeCompare(b[0],'ja')).map(([a, m]) => {
+    const all = Object.values(m).reduce((x,y) => x + y, 0), top = Object.entries(m).sort((x,y) => y[1] - x[1])[0];
+    return {a, set: S.areas?.[a], guess: top && top[1] >= all * .8 && drv(top[0]) ? top[0] : ''};   // 8割以上が同じ人なら、その人を案として出す
+  });
+}
+const stopsAll = () => [...new Set(S.items.map(i => i.date))].flatMap(d => stopsOf(d));
+function aAreas(){
+  const ls = areaList(), dr = S.a.areaDraft || {};
+  const isNew = ls.some(x => x.set === undefined && x.guess);
+  return `<h2>方面ごとの担当</h2>
+  <div class="k">荷主様がデータを取り込んだ時、方面を見て担当を自動で入れます。あとから配送状況で変えた担当は、そのまま残ります。「決めない」の方面と、方面が空の荷物は、未割り当てになります。</div>
+  ${ls.length ? `<div class="card stack" id="areas">${isNew ? '<div class="k">最近の配送から、いつもの担当を先に選んであります。合っていたら「保存する」を押してください。</div>' : ''}
+    <div class="fgrid">${ls.map(x => { const v = dr[x.a] ?? x.set ?? x.guess; return `<label class="f">${esc(x.a)}<select class="inp" data-area="${esc(x.a)}"><option value="">決めない</option>${S.drivers.map(d => `<option value="${esc(d.id)}" ${d.id === v ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select></label>`; }).join('')}</div>
+    <div class="row" style="gap:10px;flex-wrap:wrap"><button class="btn primary" data-act="areasave">保存する</button><span class="k">今日から先の「未割り当て」にも、同じ担当を入れます</span></div></div>`
+  : '<div class="card k">配送データが入ると、ここに方面が出てきます。</div>'}`;
+}
+function saveAreas(){
+  const map = {}; document.querySelectorAll('[data-area]').forEach(s => map[s.dataset.area] = s.value);
+  Cloud.saveAreas(map).then(() => {
+    const ch = S.items.filter(i => !i.driver && i.date >= TODAY && i.status !== '完了' && map[Cloud.areaKey(i.area)]);
+    ch.forEach(i => i.driver = map[Cloud.areaKey(i.area)]);
+    if (ch.length) Cloud.updateItems(ch, ['driver']);
+    S.areas = map; S.a.areaDraft = null; toast(ch.length ? `保存しました。未割り当ての ${ch.length}行にも担当を入れました` : '保存しました'); render();
+  }).catch(() => toast('保存できませんでした。電波のある所でもう一度押してください'));
 }
 /* ---------- 新着（管理画面の 点呼・給油・報告・点検 のタブ） ----------
    この端末で最後にそのタブを開いた時より後に届いた記録の数。自分で入れた分は数えない */
@@ -1485,7 +1584,7 @@ function aRecords(){
   ${body}`;
 }
 function aMaster(){
-  return CL() ? Cloud.membersHTML() + aVehicles() : `<h2>従業員・車両</h2>
+  return CL() ? Cloud.membersHTML() + aAreas() + aVehicles() : `<h2>従業員・車両</h2>
   <div class="tblwrap"><table><thead><tr><th>氏名</th><th>職種</th><th>担当車両</th><th>免許証の有効期限</th></tr></thead><tbody>
   ${S.drivers.map(d=>{const l=licenseState(d);return `<tr><td><b>${esc(d.name)}</b></td><td>${esc(d.role)}</td><td>${esc(d.vehicle||'')}</td><td>${d.license?esc(d.license.replace(/-/g,'/')):'未登録'} ${l==='expired'?'<span class="pill p-bad">期限切れ</span>':l==='soon'?'<span class="pill p-warn">60日以内</span>':l?'<span class="pill p-ok">有効</span>':''}</td></tr>`}).join('')}
   ${S.staff.map(s=>`<tr><td><b>${esc(s.name)}</b></td><td>${esc(s.role)}</td><td></td><td></td></tr>`).join('')}
@@ -1497,15 +1596,15 @@ function aVehicles(){
   </tbody></table></div>`;
 }
 const isShipper = () => CL() && Cloud.role === 'shipper';
-// 荷主様が使える画面：配送状況（見るだけ）・納品追加・連絡チャット・CSV取り込み
+// 荷主様が使える画面：配送状況（見る・キャンセル）・納品追加・連絡チャット・データ取り込み（取り込みとキャンセルは荷主様だけ）
 const SHIPPER_PAGES = ['board', 'add', 'chat', 'import'];
 // チャットで「自分」にあたる名前（既読の管理に使う）：管理画面は「管理」、荷主は自分のメール、ドライバー画面はそのドライバー
 const chatMe = () => isShipper() ? Cloud.email : S.view === 'admin' ? 'admin' : S.me;
 // 送るときの名前：管理者はドライバー画面からでも「管理」として送る
 const chatFrom = () => isShipper() ? Cloud.email : (S.view === 'admin' || (CL() && Cloud.role === 'admin')) ? 'admin' : S.me;
 function renderAdmin(){
-  if (isShipper() && !SHIPPER_PAGES.includes(S.a.page)) S.a.page = 'board';
-  const showP = p => !CL() || (isShipper() ? SHIPPER_PAGES.includes(p) : true);
+  if (isShipper() ? !SHIPPER_PAGES.includes(S.a.page) : CL() && S.a.page === 'import') S.a.page = 'board';
+  const showP = p => !CL() || (isShipper() ? SHIPPER_PAGES.includes(p) : p !== 'import');
   const unassigned = stopsOf(S.a.date < TODAY ? TODAY : S.a.date).filter(s=>!s.driver).length;
   const page = {board:aBoard, add:aAdd, chat:()=>`<h2>連絡チャット</h2><div class="k">ドライバーのスマホのホームに出るチャットと同じものです。${isShipper() ? `「荷主様（${esc(Cloud.name)}）」` : '「管理」'}として送信します。</div>${chatBox(chatMe(), true)}`, import:aImport, records:aRecords, master:aMaster}[S.a.page]();
   return `<div class="admin">
@@ -1513,7 +1612,7 @@ function renderAdmin(){
       <button data-act="apage" data-page="board" ${S.a.page==='board'?'aria-current="page"':''}>配送状況 ${unassigned?`<span class="pill p-bad">${unassigned}</span>`:''}</button>
       ${showP('add') ? `<button data-act="apage" data-page="add" ${S.a.page==='add'?'aria-current="page"':''}>納品追加</button>` : ''}
       ${showP('chat') ? `<button data-act="apage" data-page="chat" ${S.a.page==='chat'?'aria-current="page"':''}>連絡チャット</button>` : ''}
-      <button data-act="apage" data-page="import" ${S.a.page==='import'?'aria-current="page"':''}>CSV取り込み</button>
+      ${showP('import') ? `<button data-act="apage" data-page="import" ${S.a.page==='import'?'aria-current="page"':''}>データ取り込み</button>` : ''}
       ${showP('records') ? `<button data-act="apage" data-page="records" ${S.a.page==='records'?'aria-current="page"':''}>点呼・給油・報告・点検 ${(n => n ? `<span class="pill p-bad">${n}</span>` : '')(S.vehicles.reduce((a, v) => a + maintDue(v.no).length, 0))}${(n => n ? ` <span class="pill p-new">新着 ${n}</span>` : '')(newAll())}</button>` : ''}
       ${showP('master') ? `<button data-act="apage" data-page="master" ${S.a.page==='master'?'aria-current="page"':''}>従業員・車両</button>` : ''}
     </nav>
@@ -1536,23 +1635,36 @@ function parseCSV(text){
 }
 const normH = h => h.normalize('NFKC').replace(/^﻿/,'').replace(/\s/g,'').replace(/（/g,'(').replace(/）/g,')');
 async function readCSV(file){
-  const buf = await file.arrayBuffer();
-  let text = new TextDecoder('utf-8').decode(buf);
-  if (text.includes(String.fromCharCode(0xFFFD))) { try { text = new TextDecoder('shift_jis').decode(buf); } catch(e){} }
-  const rows = parseCSV(text); if (!rows.length) return {name:file.name, rows:0, stops:0, dates:[], missing:CSV_COLS, parsed:[]};
-  const head = rows[0].map(normH);
-  const idx = name => head.indexOf(normH(name));
+  const none = fail => ({name:file.name, rows:0, stops:0, dates:[], missing:[], parsed:[], fail});
+  let rows;
+  try {
+    const buf = await file.arrayBuffer(), b = new Uint8Array(buf);
+    if (XLSRead.isXls(buf)) rows = XLSRead.rows(buf);
+    else if (b[0] === 0x50 && b[1] === 0x4B) return none('このExcelの形式（.xlsx）は読めません。Excelの「名前を付けて保存」で「Excel 97-2003 ブック（.xls）」を選んで、入れ直してください。');
+    else {
+      let text = new TextDecoder('utf-8').decode(buf);
+      if (text.includes(String.fromCharCode(0xFFFD))) { try { text = new TextDecoder('shift_jis').decode(buf); } catch(e){} }
+      rows = parseCSV(text);
+    }
+  } catch(e){ return none(/[ぁ-ん]/.test(e.message) ? e.message : 'ファイルを読めませんでした。もう一度書き出してください'); }
+  if (!rows.length) return none('ファイルの中身が空です。');
+  const head = rows[0].map(normH), ALT = {'重量':'重量 (kg)'};
+  const idx = name => { const i = head.indexOf(normH(name)); return i < 0 && ALT[name] ? head.indexOf(normH(ALT[name])) : i; };
   const missing = CSV_COLS.filter(c => idx(c) < 0);
   const g = (r, n) => { const i = idx(n); return i < 0 ? '' : (r[i] ?? '').trim(); };
-  const toDate = s => { const m = s.match(/(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})/); if (m) return `${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`; const u = s.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/); return u ? `${u[3]}-${u[1].padStart(2,'0')}-${u[2].padStart(2,'0')}` : s; };
+  // 納期：2026/12/17・26/12/17（年が2けた）・12/17/2026・Excelの日付の番号
+  const ymd3 = (y, m, d) => `${y}-${m.padStart(2,'0')}-${d.padStart(2,'0')}`;
+  const toDate = s => { let m = s.match(/(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})/); if (m) return ymd3(m[1], m[2], m[3]); m = s.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/); if (m) return ymd3(m[3], m[1], m[2]); m = s.match(/^(\d{2})[\/-](\d{1,2})[\/-](\d{1,2})$/); if (m) return ymd3('20' + m[1], m[2], m[3]);
+    if (/^\d{5}(\.\d+)?$/.test(s)) return new Date(Math.floor(Number(s) - 25569) * 864e5).toISOString().slice(0, 10); return s; };
   const num = s => Number(String(s).replace(/[^\d.\-]/g,'')) || 0;
-  const parsed = rows.slice(1).map((r,i) => ({id:g(r,'管理ID')||`csv-${i}`, date:toDate(g(r,'納期')), order:g(r,'受注番号'), line:num(g(r,'行番号'))||1, dest:g(r,'送り先名'), code:g(r,'送り先コード'), site:g(r,'摘要'), by:g(r,'発注者'), addr1:g(r,'送り先住所1'), addr2:g(r,'送り先住所2'), tel:g(r,'電話番号'), kind:g(r,'送り区分名称')||'納品', area:g(r,'運送会社名称'), thick:g(r,'板厚名'), color:g(r,'色名'), product:g(r,'商品名'), len:num(g(r,'商品長さ')), qty:num(g(r,'数量2')), kg:num(g(r,'重量 (kg)')), driverName:g(r,'手動割振') || g(r,'担当ドライバー'), status:/完了/.test(g(r,'配送ステータス'))?'完了':'配送中', doneAt:(g(r,'完了日時').match(/(\d{1,2}):(\d{2})/)||[]).slice(1).map((x,i)=>i?x:x.padStart(2,'0')).join(':')}));
+  const every = rows.slice(1).map((r,i) => ({id:g(r,'管理ID')||`csv-${i}`, date:toDate(g(r,'納期')), order:g(r,'受注番号'), line:num(g(r,'行番号'))||1, dest:g(r,'送り先名'), code:g(r,'送り先コード'), site:g(r,'摘要'), by:g(r,'発注者'), addr1:g(r,'送り先住所1'), addr2:g(r,'送り先住所2'), tel:g(r,'電話番号'), kind:g(r,'送り区分名称')||'納品', area:g(r,'運送会社名称'), thick:g(r,'板厚名'), color:g(r,'色名'), product:g(r,'商品名'), len:num(g(r,'商品長さ')), qty:num(g(r,'数量2')), kg:num(g(r,'重量')), driverName:g(r,'手動割振') || g(r,'担当ドライバー'), status:/完了/.test(g(r,'配送ステータス'))?'完了':'配送中', doneAt:(g(r,'完了日時').match(/(\d{1,2}):(\d{2})/)||[]).slice(1).map((x,i)=>i?x:x.padStart(2,'0')).join(':')}));
+  const parsed = every.filter(p => /^\d{4}-\d\d-\d\d$/.test(p.date) && p.order);
   // 送り先名の末尾に電話番号が入っている行は、名前と電話を分ける
   const TEL = /\s*(0\d{1,4}-\d{1,4}-\d{3,4})\s*$/;
   parsed.forEach(p => { const m = p.dest.match(TEL); if (m){ p.dest = p.dest.replace(TEL, ''); if (!p.tel) p.tel = m[1]; } });
   const stops = new Set(parsed.map(p=>stopKey(p)));
   const dates = [...new Set(parsed.map(p=>p.date))].sort();
-  return {name:file.name, rows:parsed.length, stops:stops.size, dates:dates.length>4?[dates[0]+' 〜 '+dates.at(-1)]:dates, missing, parsed};
+  return {name:file.name, rows:parsed.length, stops:stops.size, dates:dates.length>4?[dates[0]+' 〜 '+dates.at(-1)]:dates, missing, parsed, badRows: every.length - parsed.length};
 }
 const pad2d = n => String(n).padStart(2, '0');
 const localDate = d => `${d.getFullYear()}-${pad2d(d.getMonth() + 1)}-${pad2d(d.getDate())}`;
@@ -1582,7 +1694,7 @@ function applyCSV(){
   });
   // 荷主のCSV分は入れ替え、親が手で追加した分はそのまま残す
   const manual = S.items.filter(i => i.manual);
-  S.items = r.parsed.map(p => ({...p, driver: p.driverName ? S.drivers.find(d=>d.name.replace(/\s/g,'')===p.driverName.replace(/\s/g,''))?.id ?? '' : ''})).concat(manual);
+  S.canceled = []; S.items = r.parsed.map(p => ({...p, driver: p.driverName ? S.drivers.find(d=>d.name.replace(/\s/g,'')===p.driverName.replace(/\s/g,''))?.id ?? '' : ''})).concat(manual);
   const dates = [...new Set(S.items.map(i=>i.date))].sort();
   S.real = {file:r.name, at:`${localDate(new Date())} ${now()}`}; useRealDates(); saveReal();
   r.applied = true; toast(`${r.rows}行を取り込みました`);
@@ -1630,10 +1742,11 @@ function bindInputs(){
     S.d.form[n] = ['meter','liters'].includes(n) ? (Number(el.value.replace(/[^\d.]/g,'')) || null) : el.value;
     if (S.d.screen?.kind === '給油'){ const me2 = drv(S.me); const last = S.fuels.filter(r=>r.vehicle===me2.vehicle).sort((a,b)=>b.date.localeCompare(a.date))[0]; const prev = last ? last.meter : (S.vehicles.find(v=>v.no===me2.vehicle)?.meter ?? 0); const dist = S.d.form.meter ? S.d.form.meter - prev : 0; document.getElementById('c-dist').textContent = dist > 0 ? dist.toLocaleString() : '—'; document.getElementById('c-eff').textContent = dist > 0 && S.d.form.liters ? (dist / S.d.form.liters).toFixed(2) : '—'; }
   }; });
+  document.querySelectorAll('[data-area]').forEach(sel => sel.onchange = () => { (S.a.areaDraft ||= {})[sel.dataset.area] = sel.value; });
   document.querySelectorAll('[data-assign]').forEach(sel => sel.onchange = () => { const ch = S.items.filter(it => stopKey(it) === sel.dataset.assign); ch.forEach(it => it.driver = sel.value); if (CL()) Cloud.updateItems(ch, ['driver']); toast(sel.value ? `${drv(sel.value).name}さんに割り当てました` : '割り当てを外しました'); render(); });
   const drop = document.getElementById('drop'), ci = document.getElementById('csv-in');
   if (drop && ci){
-    const take = async f => { if (!f) return; S.a.importResult = await readCSV(f); render(); };
+    const take = async f => { if (!f || S.a.importResult?.busy) return; S.a.importResult = await readCSV(f); render(); };
     ci.onchange = () => take(ci.files[0]);
     drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
     drop.addEventListener('dragleave', () => drop.classList.remove('over'));
@@ -1642,14 +1755,18 @@ function bindInputs(){
 }
 function sendChat(text){
   text = (text || '').trim(); if (!text) return;
+  chatPost(text);
+  S.chatDraft = ''; render();
+  const el = document.getElementById('chat-in'); if (el) el.focus();
+}
+// 1通流す（キャンセル・追加の自動のお知らせもここを通る。書きかけの文は消さない）
+function chatPost(text){
   const d = new Date(TODAY + 'T00:00:00');
   const from = chatFrom();
   const msg = {from, t:`${d.getMonth()+1}/${d.getDate()} ${now()}`, text};
   S.chat.push(msg);
   S.lastRead[from] = S.chat.length;
   if (CL()) Cloud.sendChat(msg);
-  S.chatDraft = ''; render();
-  const el = document.getElementById('chat-in'); if (el) el.focus();
 }
 app.addEventListener('input', e => {
   const el = e.target;
@@ -1790,7 +1907,7 @@ app.addEventListener('click', e => {
   else if (a === 'quick'){ sendChat(b.dataset.text); return; }
   else if (a === 'readchat'){ const list = b.closest('.chat').querySelector('.chat-list'), line = list.querySelector('.new-line'); if (line) list.scrollTo({top: line.offsetTop - list.offsetTop - 8, behavior:'smooth'}); readChat(chatMe()); return; }
   else if (a === 'copy'){ const t = b.dataset.text; navigator.clipboard?.writeText(t).then(()=>toast('電話番号をコピーしました'), ()=>toast(t)); return; }
-  else if (a === 'apage'){ S.a.page = b.dataset.page; S.a.confirmDel = null; }
+  else if (a === 'apage'){ S.a.page = b.dataset.page; S.a.confirmDel = null; S.a.cx = null; if (S.a.page === 'import' && S.a.importResult?.applied) S.a.importResult = null; }
   else if (a === 'rectab'){ S.a.recTab = b.dataset.t; }
   else if (a === 'stamp'){ doStamp(b.dataset.coll, [b.dataset.id], true); }
   else if (a === 'unstamp'){ doStamp(b.dataset.coll, [b.dataset.id], false); }
@@ -1809,6 +1926,12 @@ app.addEventListener('click', e => {
   else if (a === 'delline'){ S.a.add.lines.splice(Number(b.dataset.i), 1); }
   else if (a === 'resetadd'){ S.a.add = blankAdd(); }
   else if (a === 'saveadd'){ saveAdd(); }
+  else if (a === 'cxask'){ S.a.cx = {kind:b.dataset.kind, v:b.dataset.v}; }
+  else if (a === 'cxno'){ S.a.cx = null; }
+  else if (a === 'cxgo'){ S.a.cx = null; if (isShipper()) Cloud.cancelItems(cxList(b.dataset.kind, b.dataset.v)); }
+  else if (a === 'cxback'){ if (isShipper()) Cloud.restoreItems(S.canceled.filter(i => b.dataset.id ? i.id === b.dataset.id : i.date === S.a.date && `${i.dest}\n${i.order}` === b.dataset.k)); }
+  else if (a === 'cxoff'){ cxOff(b.dataset.id); }
+  else if (a === 'areasave'){ saveAreas(); return; }
   else if (a === 'askdel'){ S.a.confirmDel = b.dataset.key; }
   else if (a === 'canceldel'){ S.a.confirmDel = null; }
   else if (a === 'delmanual'){ const before = S.items.length; const del = S.items.filter(it => it.manual && stopKey(it) === b.dataset.key); if (CL()) Cloud.deleteItems(del.map(it => it.id)); S.items = S.items.filter(it => !del.includes(it)); S.a.confirmDel = null; toast(`手入力の品目 ${before - S.items.length}件を削除しました`); }
@@ -1824,7 +1947,7 @@ app.addEventListener('click', e => {
 if (window.matchMedia('(min-width: 1000px)').matches && location.hash === '#admin') S.view = 'admin';
 // 本番：Firebaseにログインして共有データで動く。?demo を付けたときだけ、ログインなしのダミーデータで動く
 if (window.Cloud && window.FIREBASE_CONFIG && !/[?&]demo\b/.test(location.search)){
-  Cloud.start({S, render, toast, get TODAY(){ return TODAY; }, get TOMORROW(){ return TOMORROW; }, setDates(t, tm){ TODAY = t; TOMORROW = tm; KEEP_FROM = addMonths(t, -36); }, pruneMaint});
+  Cloud.start({S, render, toast, get TODAY(){ return TODAY; }, get TOMORROW(){ return TOMORROW; }, setDates(t, tm){ TODAY = t; TOMORROW = tm; KEEP_FROM = addMonths(t, -36); }, pruneMaint, stopKey, chatPost});
 } else render();
 })();
 </script>
