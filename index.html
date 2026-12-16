@@ -131,7 +131,7 @@ tr.bdetail td{background:var(--sunk);white-space:normal}
 .bitems .it{grid-template-columns:22px max-content auto;gap:8px 16px}
 .bitems .it .spec{white-space:nowrap}
 .it.cxl{background:var(--bad-soft)}
-.it.cxl .pn,.it.cxl .spec,.it.cxl .q{text-decoration:line-through;color:var(--muted)}
+.it.cxl .pn,.it.cxl .mc,.it.cxl .spec,.it.cxl .q{text-decoration:line-through;color:var(--muted)}
 .it .mini,.oh .mini{margin-top:4px}
 .cxcard{border-color:var(--bad)}
 .cxr{display:flex;justify-content:space-between;align-items:center;gap:10px;border-top:1px solid var(--line);padding-top:8px;font-size:14px}
@@ -139,6 +139,8 @@ tr.bdetail td{background:var(--sunk);white-space:normal}
 .it .ln{font-size:12px;color:var(--muted);padding-top:2px}
 .it .pn{font-weight:700}
 .it .spec{font-size:12px;color:var(--muted)}
+.mc{display:block;font-size:16px;font-weight:700;line-height:1.4;color:var(--ink)}
+.oh .on{font-size:17px;color:var(--ink);letter-spacing:.02em}
 .it .q{text-align:right;font-weight:700;font-size:17px;white-space:nowrap}
 .it .q small{display:block;font-size:12px;color:var(--muted);font-weight:400}
 .tel{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -302,6 +304,8 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 .admin td .sub{font-size:15px;max-width:340px}
 .admin .main select{font-size:16px;padding:8px 10px;border-radius:8px}
 .admin td select{font-size:16px;padding:9px 10px}
+.admin .mc{font-size:18px}
+.admin .oh .on{font-size:19px}
 .admin .mini{font-size:15px;padding:7px 12px}
 .admin label.f{font-size:16px}
 .admin .fgrid{grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px}
@@ -356,7 +360,7 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 .lc-tabs button small{font-size:12px;font-weight:400}
 .lc-tabs button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
 .lc-o .oh{display:block;color:var(--ink);font-size:14px}
-.lc-o .oh b{font-size:16px}
+.lc-o .oh b{font-size:18px}
 .lc-o .oh .dest{font-weight:700}
 .lc-ln{display:grid;grid-template-columns:30px 1fr auto;gap:8px;padding:10px 12px;border:0;border-bottom:1px solid var(--line);align-items:center;width:100%;background:var(--surface);text-align:left}
 .lc-ln:last-child{border-bottom:0}
@@ -404,7 +408,7 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 <script src="maps-config.js?v=2"></script>
 <script src="firebase-config.js?v=1"></script>
 <script src="xls.js?v=1"></script>
-<script src="cloud.js?v=22"></script>
+<script src="cloud.js?v=23"></script>
 <script>
 (() => {
 // 試作のダミーデータは 11/25 の想定。本物のCSVを取り込んだら、本当の今日の日付で動く（useRealDates）
@@ -479,9 +483,9 @@ const doneTimes = ['08:42','09:55','09:20'];
 let dt = 0;
 seeds.forEach(([drv,st,code,dest,site,a1,a2,tel,kind,by,order,its]) => {
   const t = st === 'done' ? doneTimes[dt++] : '';
-  its.forEach(([p,len,q,w],i) => S.items.push({id:`46352-${order}-${i+1}`, date:TODAY, order, line:i+1, dest, code, site, by, addr1:a1, addr2:a2, tel, kind, thick:'0.35', color:i%2?'シルバー':'ブラック', product:p, len, qty:q, kg:w, driver:drv, status:st==='done'?'完了':'配送中', doneAt:t}));
+  its.forEach(([p,len,q,w],i) => S.items.push({id:`46352-${order}-${i+1}`, date:TODAY, order, line:i+1, dest, code, site, by, addr1:a1, addr2:a2, tel, kind, mat:'ガルバリウム', thick:'0.35', color:i%2?'シルバー':'ブラック', product:p, len, qty:q, kg:w, driver:drv, status:st==='done'?'完了':'配送中', doneAt:t}));
 });
-tmr.forEach(([drv,code,dest,site,a1,a2,tel,kind,by,order,its]) => its.forEach(([p,len,q,w],i) => S.items.push({id:`46352-${order}-${i+1}`, date:TOMORROW, order, line:i+1, dest, code, site, by, addr1:a1, addr2:a2, tel, kind, thick:'0.35', color:'ブラック', product:p, len, qty:q, kg:w, driver:drv, status:'配送中', doneAt:''})));
+tmr.forEach(([drv,code,dest,site,a1,a2,tel,kind,by,order,its]) => its.forEach(([p,len,q,w],i) => S.items.push({id:`46352-${order}-${i+1}`, date:TOMORROW, order, line:i+1, dest, code, site, by, addr1:a1, addr2:a2, tel, kind, mat:'ガルバリウム', thick:'0.35', color:'ブラック', product:p, len, qty:q, kg:w, driver:drv, status:'配送中', doneAt:''})));
 /* 点呼・給油のダミー履歴（約40日分。日曜は休み） */
 (function genHistory(){
   const rc = [], fu = [], pad = n => String(n).padStart(2,'0');
@@ -757,13 +761,15 @@ function dStops(){
       <span class="wt">${kg(s.kg)}<small>kg・${s.items.length}品目</small></span>
     </button>`).join('') : `<div class="card" style="text-align:center;color:var(--muted)">${S.d.kindTab==='yoizumi' ? '宵積の届け先はありません' : '納品の届け先はまだありません'}</div>`}`;
 }
+// 材質名・色名（太字で大きく）。配送状況・宵積み状況・配達リスト・照合で同じものを使う
+const matColor = it => it.mat || it.color ? `<span class="mc">${[it.mat, it.color].filter(Boolean).map(esc).join('　')}</span>` : '';
 // 届け先の商品の一覧（受注ごと）。スマホの届け先画面と配送状況で同じものを使う
 // cx＝荷主様のキャンセルのボタンを出す
 const stopItems = (s, cx) => {
-  const off = S.canceled.filter(i => stopKey(i) === s.key), row = (it, x) => `<div class="it ${x ? 'cxl' : ''}"><span class="ln">${it.line}</span><span><span class="pn">${esc(it.product)}</span><span class="spec" style="display:block">${[it.color, it.thick, it.len?`長さ ${Number(it.len).toLocaleString()}mm`:''].filter(Boolean).map(esc).join('・')}</span>${x ? '<span class="pill p-bad">キャンセル</span>' : cx ? cxBtn('item', it.id, [it], 'キャンセル') : ''}</span><span class="q">${Number(it.qty).toLocaleString()}<small>${kg(it.kg)}kg</small></span></div>`;
+  const off = S.canceled.filter(i => stopKey(i) === s.key), row = (it, x) => `<div class="it ${x ? 'cxl' : ''}"><span class="ln">${it.line}</span><span><span class="pn">${esc(it.product)}</span>${matColor(it)}<span class="spec" style="display:block">${[it.thick, it.len?`長さ ${Number(it.len).toLocaleString()}mm`:''].filter(Boolean).map(esc).join('・')}</span>${x ? '<span class="pill p-bad">キャンセル</span>' : cx ? cxBtn('item', it.id, [it], 'キャンセル') : ''}</span><span class="q">${Number(it.qty).toLocaleString()}<small>${kg(it.kg)}kg</small></span></div>`;
   return [...new Set([...s.orders, ...off.map(i => i.order)])].map(o => { const its = s.items.filter(i=>i.order===o), xs = off.filter(i=>i.order===o), f0 = its[0] || xs[0]; return `
   <div class="items">
-    <div class="oh"><span>受注 ${esc(o)}${f0.dest!==s.dest?`・${esc(f0.dest.replace(s.dest,'').trim() || f0.dest)}`:''}${f0.site?`・${esc(f0.site)}`:''}${f0.by?`・${esc(f0.by)}`:''}${cx && its.length > 1 ? `<br>${cxBtn('order', s.key + '\n' + o, its, 'この受注をキャンセル')}` : ''}</span><span>${kg(its.reduce((a,b)=>a+Number(b.kg||0),0))} kg</span></div>
+    <div class="oh"><span>受注 <b class="on">${esc(o)}</b>${f0.dest!==s.dest?`・${esc(f0.dest.replace(s.dest,'').trim() || f0.dest)}`:''}${f0.site?`・${esc(f0.site)}`:''}${f0.by?`・${esc(f0.by)}`:''}${cx && its.length > 1 ? `<br>${cxBtn('order', s.key + '\n' + o, its, 'この受注をキャンセル')}` : ''}</span><span>${kg(its.reduce((a,b)=>a+Number(b.kg||0),0))} kg</span></div>
     ${its.map(it => row(it)).join('')}${xs.map(it => row(it, true)).join('')}
   </div>`; }).join('');
 };
@@ -782,7 +788,7 @@ function cxBoard(date, yoi){
   const can = isShipper() && date >= TODAY, g = new Map();
   xs.forEach(i => { const k = `${i.dest}\n${i.order}`; (g.get(k) || g.set(k, []).get(k)).push(i); });
   return `<div class="card stack"><div class="row between" style="flex-wrap:wrap"><b>キャンセル ${xs.length}件</b>${isShipper() ? '' : '<span class="k">元に戻せるのは荷主様だけです</span>'}</div>
-    ${[...g].sort((a,b) => a[0].localeCompare(b[0],'ja')).map(([k, its]) => `<div class="items"><div class="oh"><span><b style="color:var(--ink)">${esc(its[0].dest)}</b>・受注 ${esc(its[0].order)}${its[0].driver ? `・担当 ${esc(drv(its[0].driver)?.name ?? '')}` : ''}</span>${can && its.length > 1 ? `<button class="mini" data-act="cxback" data-k="${esc(k)}">この受注を元に戻す</button>` : ''}</div>
+    ${[...g].sort((a,b) => a[0].localeCompare(b[0],'ja')).map(([k, its]) => `<div class="items"><div class="oh"><span><b style="color:var(--ink)">${esc(its[0].dest)}</b>・受注 <b class="on">${esc(its[0].order)}</b>${its[0].driver ? `・担当 ${esc(drv(its[0].driver)?.name ?? '')}` : ''}</span>${can && its.length > 1 ? `<button class="mini" data-act="cxback" data-k="${esc(k)}">この受注を元に戻す</button>` : ''}</div>
       ${its.sort((a,b) => a.line - b.line).map(i => `<div class="it"><span class="ln">${i.line}</span><span><span class="pn">${esc(i.product)}</span><span class="spec" style="display:block">${esc(i.cancel.at)}　${esc(i.cancel.by)}（${i.cancel.via === 'file' ? 'ファイルから消えた' : 'アプリで取り消し'}）</span>${can ? `<button class="mini" style="margin-top:4px" data-act="cxback" data-id="${esc(i.id)}">元に戻す</button>` : ''}</span><span class="q">${Number(i.qty).toLocaleString()}</span></div>`).join('')}</div>`).join('')}</div>`;
 }
 // ドライバー画面：自分の担当で、キャンセルになった荷物（今日の分と、今夜積む宵積）。もう積んだ分は目立たせる
@@ -1296,7 +1302,7 @@ function dLoad(){
       ${ls.map(r => { const s2 = st(r), got = t[`${r.order}-${r.line}`] || 0, id = `${r.order}-${r.line}`, open = S.d.lopen === id; return `
         <button class="lc-ln ${s2}" data-act="lopen" data-id="${esc(id)}" aria-expanded="${open}">
           <span class="no">${r.line}</span>
-          <span><span class="pn">${esc(r.product)}</span>${r.len ? `<span class="k" style="display:block">長さ ${esc(Number(r.len).toLocaleString())}</span>` : ''}</span>
+          <span><span class="pn">${esc(r.product)}</span>${matColor(r)}${r.len ? `<span class="k" style="display:block">長さ ${esc(Number(r.len).toLocaleString())}</span>` : ''}</span>
           ${LabelCheck.isAtt(r, t) ? `<span class="q">添付用<small>そろった（数量 ${r.qty}）</small></span>` : `<span class="q">${got} / ${r.qty}<small>${s2 === 'done' ? 'そろった' : s2 === 'over' ? '多い' : s2 === 'part' ? `あと ${r.qty - got}` : 'まだ'}</small></span>`}
         </button>
         ${open ? `<div class="lc-man ${s2}"><span class="k">手で</span><input id="lc-q" type="number" inputmode="numeric" min="1" value="${Math.max(1, r.qty - got)}" aria-label="足す数"><button class="btn" data-act="ladd" data-id="${esc(id)}">追加</button><button class="btn" data-act="lundo" data-id="${esc(id)}">1つ取消</button></div>` : ''}`; }).join('')}
@@ -1449,7 +1455,7 @@ function saveAdd(){
 }
 
 // 取り込むファイルの列。NEED＝これがないと取り込めない（ない行はキャンセルになるので、列が欠けたファイルは止める）
-const CSV_COLS = ['納期','受注番号','行番号','送り先名','送り先住所1','商品名','数量2','発注者','摘要','送り先コード','送り先住所2','電話番号','送り区分名称','運送会社名称','板厚名','色名','商品長さ','重量'];
+const CSV_COLS = ['納期','受注番号','行番号','送り先名','送り先住所1','商品名','数量2','発注者','摘要','送り先コード','送り先住所2','電話番号','送り区分名称','運送会社名称','材質名','板厚名','色名','商品長さ','重量'];
 const CSV_NEED = CSV_COLS.slice(0, 7);
 function aImport(){
   const r = S.a.importResult, cl = CL(), bad = r ? r.missing.filter(c => CSV_NEED.includes(c)) : [];
@@ -1636,7 +1642,7 @@ async function readCSV(file){
   const toDate = s => { let m = s.match(/(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})/); if (m) return ymd3(m[1], m[2], m[3]); m = s.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/); if (m) return ymd3(m[3], m[1], m[2]); m = s.match(/^(\d{2})[\/-](\d{1,2})[\/-](\d{1,2})$/); if (m) return ymd3('20' + m[1], m[2], m[3]);
     if (/^\d{5}(\.\d+)?$/.test(s)) return new Date(Math.floor(Number(s) - 25569) * 864e5).toISOString().slice(0, 10); return s; };
   const num = s => Number(String(s).replace(/[^\d.\-]/g,'')) || 0;
-  const every = rows.slice(1).map((r,i) => ({id:g(r,'管理ID')||`csv-${i}`, date:toDate(g(r,'納期')), order:g(r,'受注番号'), line:num(g(r,'行番号'))||1, dest:g(r,'送り先名'), code:g(r,'送り先コード'), site:g(r,'摘要'), by:g(r,'発注者'), addr1:g(r,'送り先住所1'), addr2:g(r,'送り先住所2'), tel:g(r,'電話番号'), kind:g(r,'送り区分名称')||'納品', area:g(r,'運送会社名称'), thick:g(r,'板厚名'), color:g(r,'色名'), product:g(r,'商品名'), len:num(g(r,'商品長さ')), qty:num(g(r,'数量2')), kg:num(g(r,'重量')), driverName:g(r,'手動割振') || g(r,'担当ドライバー'), status:/完了/.test(g(r,'配送ステータス'))?'完了':'配送中', doneAt:(g(r,'完了日時').match(/(\d{1,2}):(\d{2})/)||[]).slice(1).map((x,i)=>i?x:x.padStart(2,'0')).join(':')}));
+  const every = rows.slice(1).map((r,i) => ({id:g(r,'管理ID')||`csv-${i}`, date:toDate(g(r,'納期')), order:g(r,'受注番号'), line:num(g(r,'行番号'))||1, dest:g(r,'送り先名'), code:g(r,'送り先コード'), site:g(r,'摘要'), by:g(r,'発注者'), addr1:g(r,'送り先住所1'), addr2:g(r,'送り先住所2'), tel:g(r,'電話番号'), kind:g(r,'送り区分名称')||'納品', area:g(r,'運送会社名称'), mat:g(r,'材質名'), thick:g(r,'板厚名'), color:g(r,'色名'), product:g(r,'商品名'), len:num(g(r,'商品長さ')), qty:num(g(r,'数量2')), kg:num(g(r,'重量')), driverName:g(r,'手動割振') || g(r,'担当ドライバー'), status:/完了/.test(g(r,'配送ステータス'))?'完了':'配送中', doneAt:(g(r,'完了日時').match(/(\d{1,2}):(\d{2})/)||[]).slice(1).map((x,i)=>i?x:x.padStart(2,'0')).join(':')}));
   const parsed = every.filter(p => /^\d{4}-\d\d-\d\d$/.test(p.date) && p.order);
   // 送り先名の末尾に電話番号が入っている行は、名前と電話を分ける
   const TEL = /\s*(0\d{1,4}-\d{1,4}-\d{3,4})\s*$/;

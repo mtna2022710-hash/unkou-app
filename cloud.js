@@ -200,7 +200,7 @@ function commit(ops) {   // ops: [kind, id, data] を500件ずつまとめて送
   return Promise.all(out).catch(e => { A.toast('保存できませんでした：' + errText(e)); throw e; });
 }
 const pick = (o, keys) => Object.fromEntries(keys.map(k => [k, o[k] ?? '']));
-const ITEM_KEYS = ['date', 'order', 'line', 'dest', 'code', 'site', 'by', 'addr1', 'addr2', 'tel', 'kind', 'area', 'thick', 'color', 'product', 'len', 'qty', 'kg', 'driver', 'driverName', 'status', 'doneAt', 'manual'];
+const ITEM_KEYS = ['date', 'order', 'line', 'dest', 'code', 'site', 'by', 'addr1', 'addr2', 'tel', 'kind', 'area', 'mat', 'thick', 'color', 'product', 'len', 'qty', 'kg', 'driver', 'driverName', 'status', 'doneAt', 'manual'];
 C.updateItems = (items, keys) => C.on && commit(items.map(it => ['update', it.id, pick(it, keys)])).catch(() => {});
 C.setItems = items => C.on && commit(items.map(it => ['set', it.id, pick(it, [...ITEM_KEYS, 'manualBy'])])).catch(() => {});   // manualBy＝手で追加した人
 C.deleteItems = ids => C.on && commit(ids.map(id => ['delete', id])).catch(() => {});
@@ -294,7 +294,7 @@ C.saveLoad = (key, change) => {
 const stampNow = () => { const d = new Date(); return `${ymd(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const areaKey = a => String(a || '').normalize('NFKC').replace(/\s/g, '');
 const placeKey = it => A.stopKey({ ...it, driver: '', driverName: '' });   // 担当に関係なく、同じ日・同じ届け先
-const BODY_KEYS = ['date', 'order', 'line', 'dest', 'code', 'site', 'by', 'addr1', 'addr2', 'tel', 'kind', 'area', 'thick', 'color', 'product', 'len', 'qty', 'kg'];
+const BODY_KEYS = ['date', 'order', 'line', 'dest', 'code', 'site', 'by', 'addr1', 'addr2', 'tel', 'kind', 'area', 'mat', 'thick', 'color', 'product', 'len', 'qty', 'kg'];
 // 取り込むと何が変わるかを調べる（まだ何も書き換えない）
 C.planImport = function (r) {
   const S = A.S, cutoff = daysAgo(WINDOW_DAYS), rows = r.parsed.filter(p => p.date >= cutoff);
