@@ -1368,11 +1368,11 @@ function aBoard(){
     ${datePick(date)}</div>
   ${yoi ? `<div class="k">${fmtDate(date)} 納期の宵積${tonight ? '（今夜積む分）' : date === TODAY ? '（昨夜積んで、今日届ける分）' : ''}</div>` : yn ? `<div class="k">宵積 ${yn}軒は <button class="mini-link" style="font-size:inherit" data-act="apage" data-page="yoi">宵積み状況</button> にあります</div>` : ''}
   <div class="dcards">
-    ${S.drivers.map(d => { const mine = all.filter(s => s.driver === d.id), p = {total:mine.length, done:mine.filter(s => tonight ? loadedRows(s) === s.items.length : s.done).length, kg:mine.filter(s => tonight || !s.done).reduce((a,s) => a + s.kg, 0)}, lic = isShipper() ? null : licenseState(d);   /* 免許の期限は社内の話なので、荷主様には出さない */ return `
+    ${S.drivers.map(d => { const mine = all.filter(s => s.driver === d.id), left = mine.filter(s => tonight ? loadedRows(s) < s.items.length : !s.done), p = {total:mine.length, done:mine.length - left.length, kg:left.reduce((a,s) => a + s.kg, 0)}, lic =   /* 今夜積む宵積は、照合が済んだ軒数と、まだの分の重さ */ isShipper() ? null : licenseState(d);   /* 免許の期限は社内の話なので、荷主様には出さない */ return `
       <div class="dcard" role="button" tabindex="0" style="${S.a.driver===d.id?'border-color:var(--accent)':''}" data-act="afilter" data-id="${d.id}">
         <div class="row between"><b>${esc(d.name)}</b><span class="k">車両 ${esc(d.vehicle||'未登録')}</span></div>
         ${d.tel ? `<a class="dtel" href="tel:${esc(d.tel.replace(/[^\d+]/g,''))}" aria-label="${esc(d.name)}さんに電話する ${esc(d.tel)}">${I.phone}${esc(d.tel)}</a>` : `<span class="dtel none">${I.phone}電話番号 未登録</span>`}
-        <div class="row between"><span style="font-size:22px;font-weight:700">${p.done}<span class="k"> / ${p.total}軒${tonight ? ' 照合済み' : ''}</span></span><span class="k">${tonight ? '積む重さ' : '残り'} ${kg(p.kg)}kg</span></div>
+        <div class="row between"><span style="font-size:22px;font-weight:700">${p.done}<span class="k"> / ${p.total}軒</span></span><span class="k">残り ${kg(p.kg)}kg</span></div>
         <div class="bar"><i style="width:${p.total?p.done/p.total*100:0}%"></i></div>
         ${lic==='expired'?`<span class="pill p-bad">免許期限切れ ${esc(d.license.replace(/-/g,'/'))}</span>`:lic==='soon'?`<span class="pill p-warn">免許期限まもなく</span>`:''}
         ${maintDue(d.vehicle).length ? `<span class="pill p-bad" style="align-self:flex-start">整備の期限 ${maintDue(d.vehicle).map(x => x.name).join('・')}</span>` : ''}
