@@ -109,7 +109,7 @@ function enter() {
   try { S.loadStats = JSON.parse(localStorage.getItem('mu.loadstats') || '{}'); } catch (e) { S.loadStats = {}; }
   S.view = C.role === 'driver' ? 'driver' : 'admin';
   if (C.role === 'driver') S.me = C.email;
-  if (C.role === 'shipper' || !['board', 'add', 'records', 'master'].includes(S.a.page)) S.a.page = 'board';
+  if (C.role === 'shipper' || !['board', 'yoi', 'add', 'records', 'master'].includes(S.a.page)) S.a.page = 'board';
   let first = true, firstMembers = true;
   document.body.dataset.role = C.role;
 
@@ -183,7 +183,7 @@ function setDates(first) {
   const tm = ds.find(d => d > t) || ymd(n);
   const changed = t !== A.TODAY;
   A.setDates(t, tm);
-  if (first || changed) { A.S.d.date = t; A.S.a.date = t; }
+  if (first || changed) { A.S.d.date = t; A.S.a.date = t; A.S.a.ydate = null; }
 }
 
 /* ---------- 書き込み ---------- */
@@ -486,7 +486,7 @@ C.membersHTML = function () {
   const f = C.form || (C.form = blank()), rows = C.members;
   const roleSel = (attr, v) => `<select class="inp" ${attr}>${Object.entries(ROLE).map(([k, n]) => `<option value="${k}" ${v === k ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
   return `<h2>従業員・車両</h2>
-  <div class="k">ここに登録した人だけがアプリにログインできます。担当で見られる画面が変わります（荷主様は配送状況を見る・納品追加・連絡チャット・データの取り込みとキャンセルだけ）。</div>
+  <div class="k">ここに登録した人だけがアプリにログインできます。担当で見られる画面が変わります（荷主様は配送状況と宵積み状況を見る・納品追加・連絡チャット・データの取り込みとキャンセルだけ）。</div>
   <div class="tblwrap"><table class="cl-mem"><thead><tr><th>氏名</th><th>メールアドレス</th><th>担当</th><th>役職</th><th>担当車両</th><th>担当エリア</th><th>電話番号</th><th>免許の期限</th><th></th></tr></thead><tbody>
   ${rows.map(m => C.edit && C.edit.email === m.email ? `<tr>
       <td><input class="inp" data-ce="name" value="${esc(C.edit.name)}"></td><td>${esc(m.email)}</td>
