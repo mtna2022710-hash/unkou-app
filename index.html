@@ -277,8 +277,8 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 .admin .k{font-size:15px}
 .admin .pill{font-size:14px;padding:4px 11px}
 .admin .chip{font-size:16px;padding:9px 16px}
-.pastdays{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
-.pastdays .chip,.admin .pastdays .chip{font-size:14px;padding:7px 12px}
+.admin .main #board-date{margin-left:auto;font-size:17px;font-weight:700;min-height:44px;padding:8px 12px;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:10px}
+.admin .main #board-date.moved{border:2px solid var(--accent)}
 .admin .btn{font-size:17px;min-height:52px}
 .admin .card{padding:18px}
 .admin .dcards{grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px}
@@ -1287,22 +1287,27 @@ function renderDriver(){
 /* =================== 管理画面 =================== */
 // 住所の番地（1-4-2 など）は途中で折り返さない
 const keepNo = h => h.replace(/([0-9０-９]+(?:[-－‐ー−][0-9０-９]+)+)/g, '<span style="white-space:nowrap">$1</span>');
-// 過去2週間（昨日〜14日前）のうち、配送があった日のタブ（管理者・荷主様）。見るだけ
+// 過去2週間（昨日〜14日前）のうち、配送があった日（管理者・荷主様）。見るだけ
 const PAST_DAYS = 14;
 function pastDays(){
   const d = new Date(TODAY + 'T00:00:00'); d.setDate(d.getDate() - PAST_DAYS);
   const from = `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}`;
   return [...new Set(S.items.map(i => i.date))].filter(x => x >= from && x < TODAY).sort().reverse();
 }
+// 配送状況の右上：今日・明日・過去2週間を1つにまとめた日付のプルダウン
+function datePick(date){
+  const days = pastDays(), op = (x, t) => `<option value="${x}" ${x === date ? 'selected' : ''}>${t}${fmtDate(x)}</option>`;
+  const other = date !== TODAY && date !== TOMORROW && !days.includes(date) ? op(date, '') : '';
+  return `<select id="board-date" class="${date === TODAY ? '' : 'moved'}" aria-label="配送状況の日付">${op(TODAY, '今日 ')}${op(TOMORROW, '明日 ')}${other}${days.length ? `<optgroup label="過去2週間">${days.map(x => op(x, '')).join('')}</optgroup>` : ''}</select>`;
+}
 function aBoard(){
-  const date = S.a.date, past = date < TODAY, days = pastDays();
+  const date = S.a.date, past = date < TODAY;
   const all = stopsOf(date);
   const shown = S.a.driver==='all' ? all : S.a.driver==='none' ? all.filter(s=>!s.driver) : all.filter(s=>s.driver===S.a.driver);
   const unassigned = all.filter(s=>!s.driver).length;
   return `
   <div class="row between" style="flex-wrap:wrap;gap:10px"><div class="row" style="gap:12px;flex-wrap:wrap"><h2>配送状況</h2><button class="btn primary" style="min-height:38px;padding:6px 14px" data-act="apage" data-page="add">＋ 納品追加</button></div>
-    <div class="chips"><button class="chip" aria-pressed="${date===TODAY}" data-act="adate" data-date="${TODAY}">今日 ${fmtDate(TODAY)}</button><button class="chip" aria-pressed="${date===TOMORROW}" data-act="adate" data-date="${TOMORROW}">明日 ${fmtDate(TOMORROW)}</button></div></div>
-  <div class="pastdays" role="group" aria-label="過去2週間の配送"><span class="k">過去2週間</span>${days.map(x => `<button class="chip" aria-pressed="${date===x}" data-act="adate" data-date="${x}">${fmtDate(x)}</button>`).join('') || '<span class="k">配送の記録はまだありません</span>'}</div>
+    ${datePick(date)}</div>
   <div class="dcards">
     ${S.drivers.map(d => { const p = progress(date, d.id), lic = isShipper() ? null : licenseState(d);   /* 免許の期限は社内の話なので、荷主様には出さない */ return `
       <div class="dcard" role="button" tabindex="0" style="${S.a.driver===d.id?'border-color:var(--accent)':''}" data-act="afilter" data-id="${d.id}">
@@ -1663,7 +1668,10 @@ app.addEventListener('change', e => { const el = e.target;
     const f = S.d.form, cur = curMeter(drv(S.me).vehicle); f.day = el.value || TODAY;
     if (f.day !== TODAY && f.meter === cur) f.meter = null; else if (f.day === TODAY && !f.meter) f.meter = cur;
     render(); return; }
+  if (el.id === 'board-date'){ S.a.date = el.value; render(); return; }
   if (el.id === 'rec-driver'){ S.a.recDriver = el.value; render(); return; } if (el.dataset.af && S.a.add) S.a.add[el.dataset.af] = el.value; });
+// 日付のプルダウンを開いたまま放っておくと、新しい配送状況が画面に出てこないので、30秒で選択を外す
+app.addEventListener('focusin', e => { const el = e.target; if (el.id === 'board-date') setTimeout(() => { if (document.activeElement === el) el.blur(); }, 30000); });
 document.getElementById('me-wrap').addEventListener('click', e => {
   if (e.target.id !== 'demo-in') return;
   const cand = DEMO_IN.filter(m => m.from !== S.me); const m = cand[S.demoIn++ % cand.length];
@@ -1804,7 +1812,6 @@ app.addEventListener('click', e => {
   else if (a === 'askdel'){ S.a.confirmDel = b.dataset.key; }
   else if (a === 'canceldel'){ S.a.confirmDel = null; }
   else if (a === 'delmanual'){ const before = S.items.length; const del = S.items.filter(it => it.manual && stopKey(it) === b.dataset.key); if (CL()) Cloud.deleteItems(del.map(it => it.id)); S.items = S.items.filter(it => !del.includes(it)); S.a.confirmDel = null; toast(`手入力の品目 ${before - S.items.length}件を削除しました`); }
-  else if (a === 'adate'){ S.a.date = b.dataset.date; }
   else if (a === 'bopen'){ if (b.tagName === 'TR' && e.target.closest('select,input,textarea,a,label')) return;   // ドライバーの選択などは開け閉めしない
     const o = S.a.open || (S.a.open = new Set()), k = b.dataset.key; o.has(k) ? o.delete(k) : o.add(k); }
   else if (a === 'afilter'){ if (e.target.closest('a[href^="tel:"]')) return;   // 電話番号を押したときは電話だけ
