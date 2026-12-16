@@ -1449,7 +1449,6 @@ function saveAdd(){
 // 取り込むファイルの列。NEED＝これがないと取り込めない（ない行はキャンセルになるので、列が欠けたファイルは止める）
 const CSV_COLS = ['納期','受注番号','行番号','送り先名','送り先住所1','商品名','数量2','発注者','摘要','送り先コード','送り先住所2','電話番号','送り区分名称','運送会社名称','板厚名','色名','商品長さ','重量'];
 const CSV_NEED = CSV_COLS.slice(0, 7);
-const WINDOW_NOTE = '7日より前の納期の分は取り込みません。';
 function aImport(){
   const r = S.a.importResult, cl = CL(), bad = r ? r.missing.filter(c => CSV_NEED.includes(c)) : [];
   const p = cl && r && r.rows && !bad.length && !r.applied && !r.busy ? Cloud.planImport(r) : null;
@@ -1457,10 +1456,8 @@ function aImport(){
   return `
   <h2>配送データの取り込み</h2>
   <div class="card stack" style="font-size:14px">
-    <b>やり方</b>
-    <div>配送データの<b>Excel（.xls）</b>を、そのままここに入れてください。今までのCSVも使えます。</div>
-    ${cl ? `<div class="alert">${I.warn}<div>追加・キャンセルの場合、修正されたファイルをその都度取り込んでください。<br>追加・キャンセルのデータを検知し、自動的にドライバーさんへチャットで変更情報が流れます。</div></div>
-    <div class="k">決まった担当・配達の完了・「納品追加」の分は、取り込み直しても消えません。間違えた時は、全部入りのファイルを入れ直すと元に戻ります。${WINDOW_NOTE}</div>` : '<div class="k">試作版では、ファイルはこのブラウザの中だけで読み込みます。どこにも送信されません。</div>'}
+    <b style="font-size:20px;line-height:1.5">やり方　配送データのExcel（.xls）を、そのままここに入れてください。</b>
+    ${cl ? `<div class="alert">${I.warn}<div>追加・キャンセルの場合、修正されたファイルをその都度取り込んでください。<br>追加・キャンセルのデータを検知し、自動的にドライバーさんへチャットで変更情報が流れます。</div></div>` : '<div class="k">試作版では、ファイルはこのブラウザの中だけで読み込みます。どこにも送信されません。</div>'}
   </div>
   ${S.real && !cl ? `<div class="card stack" style="font-size:14px;border-color:var(--ok)">
     <div class="row between"><b>今は取り込んだデータで動いています</b><span class="pill p-ok">今日 ${fmtDate(TODAY)}</span></div>
