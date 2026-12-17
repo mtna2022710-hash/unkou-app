@@ -93,17 +93,20 @@ const LabelOCR = (() => {
   /* ---------- ラベルの傾き直し ----------
      ラベルの四辺に線を当てはめて四隅を求め、読む場所をまっすぐにして切り出す。
      白い紙と茶色いダンボールの差がはっきり出るよう、3色のうち一番暗い色で比べる（ダンボールは青が暗い）。 */
-  function findQuad(src) {
+  // 四隅の候補を、よさそうな順に返す（どれが本物かは、行番号の黒四角があるかで決める）
+  function findQuads(src) {
     const W = src.width, H = src.height, s = Math.min(1, 320 / Math.max(W, H)), w = Math.round(W * s), h = Math.round(H * s);
     const c = mk(w, h); c.getContext('2d').drawImage(src, 0, 0, w, h);
     const d = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data, g = new Uint8ClampedArray(w * h);
     for (let i = 0, j = 0; j < g.length; i += 4, j++) g[j] = Math.min(d[i], d[i + 1], d[i + 2]);
     const t1 = otsu(g), hi = g.filter(v => v > t1), ts = [t1];
-    if (hi.length > 50) { const t2 = otsu(hi); ts.push((t1 + t2) >> 1, t2); }
-    let best = null;
-    for (const t of ts) for (const q of quadsAt(g, w, h, t)) if (!best || q.score > best.score) best = q;
-    return best && { score: best.score, deg: best.deg, p: best.p.map(([x, y]) => [x / s, y / s]) };  // 左上・右上・右下・左下
+    if (hi.length > 50) { const t2 = otsu(hi); ts.push((t1 + t2) >> 1, t2); const top = hi.filter(v => v > t2); if (top.length > 50) ts.push((t2 + otsu(top)) >> 1); }
+    const all = []; for (const t of ts) all.push(...quadsAt(g, w, h, t));
+    all.sort((a, b) => b.score - a.score);
+    const out = []; for (const q of all) if (out.length < 5 && !out.some(o => o.p.every((c, k) => Math.hypot(c[0] - q.p[k][0], c[1] - q.p[k][1]) < 5))) out.push(q);
+    return out.map(q => ({ score: q.score, deg: q.deg, guess: q.guess, p: q.p.map(([x, y]) => [x / s, y / s]) }));  // 左上・右上・右下・左下
   }
+  const RATIO = 1.66;  // ラベルの横÷縦
   function quadsAt(g, w, h, t) {
     const seen = new Uint8Array(w * h), out = [];
     for (let i = 0; i < w * h; i++) {
@@ -121,21 +124,29 @@ const LabelOCR = (() => {
       if (n < w * h * 0.12) continue;
       const pts = (a, lo) => { const r = []; for (let k = 0; k < a.length; k++) if (lo ? a[k] < (a === T ? h : w) : a[k] >= 0) r.push([k, a[k] + (lo ? 0 : 1)]); const m = Math.floor(r.length * 0.07); return r.slice(m, r.length - m); };
       const top = fitLine(pts(T, true)), bot = fitLine(pts(B, false)), lef = fitLine(pts(L, true)), rig = fitLine(pts(R, false));
-      if (!top || !bot || !lef || !rig) continue;
-      // 画面の端で切れているラベルは、四隅が分からないので使わない
-      if (top.at(w / 2) < 1 || bot.at(w / 2) > h - 1 || lef.at(h / 2) < 1 || rig.at(h / 2) > w - 1) continue;
+      if (!top || top.ok < 0.5 || top.at(w / 2) < 1) continue;
+      const okB = bot && bot.ok >= 0.5 && bot.at(w / 2) <= h - 1 && Math.abs(top.a - bot.a) <= 0.2;
       // 横線 y=ax+b と 縦線 x=cy+d の交点
       const X = (u, v) => { const y = (u.a * v.b + u.b) / (1 - u.a * v.a); return [v.a * y + v.b, y]; };
-      const p = [X(top, lef), X(top, rig), X(bot, rig), X(bot, lef)];
       const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-      const ww = (dist(p[0], p[1]) + dist(p[3], p[2])) / 2, hh = (dist(p[0], p[3]) + dist(p[1], p[2])) / 2, ar = ww / hh;
-      if (ar < 1.3 || ar > 2.1 || Math.abs(top.a - bot.a) > 0.2 || Math.abs(lef.a - rig.a) > 0.3) continue;
-      let area = 0; for (let k = 0; k < 4; k++) { const a = p[k], b = p[(k + 1) % 4]; area += a[0] * b[1] - b[0] * a[1]; } area = Math.abs(area) / 2;
-      const fit = Math.min(top.ok, bot.ok, lef.ok, rig.ok), fill = n / area;
-      if (fit < 0.5 || fill < 0.55 || fill > 1.12) continue;
-      // 真ん中に近く、形のきれいなものを優先
-      const cx = (p[0][0] + p[2][0]) / 2 / w - 0.5, cy = (p[0][1] + p[2][1]) / 2 / h - 0.5;
-      out.push({ p, score: fit - Math.hypot(cx, cy) * 0.5 - Math.abs(Math.log(ar / 1.68)) * 0.8, deg: Math.atan((top.a + bot.a) / 2) * 180 / Math.PI });
+      const okL = lef && lef.ok >= 0.5 && lef.at(h / 2) >= 1, okR = rig && rig.ok >= 0.5 && rig.at(h / 2) <= w - 1;
+      const add = (p, fit, guess) => {
+        const ww = (dist(p[0], p[1]) + dist(p[3], p[2])) / 2, hh = (dist(p[0], p[3]) + dist(p[1], p[2])) / 2, ar = ww / hh;
+        if (ar < 1.3 || ar > 2.1 || ww * hh < w * h * 0.12) return;
+        let area = 0; for (let k = 0; k < 4; k++) { const a = p[k], b = p[(k + 1) % 4]; area += a[0] * b[1] - b[0] * a[1]; } area = Math.abs(area) / 2;
+        if (!guess) { const fill = n / area; if (fill < 0.55 || fill > 1.12) return; }
+        // 真ん中に近く、形のきれいなものを優先
+        const cx = (p[0][0] + p[2][0]) / 2 / w - 0.5, cy = (p[0][1] + p[2][1]) / 2 / h - 0.5;
+        out.push({ p, guess, score: fit - Math.hypot(cx, cy) * 0.5 - Math.abs(Math.log(ar / RATIO)) * 0.8 - (guess ? 0.2 : 0), deg: Math.atan(top.a) * 180 / Math.PI });
+      };
+      // 下の明るい物とつながって下の端が分からないときは、上と左右の端と、縦横の比から決める
+      if (okL && okR && Math.abs(lef.a - rig.a) <= 0.3) { const a = X(top, lef), b = X(top, rig), len = dist(a, b) / RATIO, dn = (q, l) => { const k = len / Math.hypot(1, l.a); return [q[0] + k * l.a, q[1] + k]; }; add([a, b, dn(b, rig), dn(a, lef)], Math.min(top.ok, lef.ok, rig.ok), true); }
+      if (!okB) continue;
+      if (okL && okR && Math.abs(lef.a - rig.a) <= 0.3) add([X(top, lef), X(top, rig), X(bot, rig), X(bot, lef)], Math.min(top.ok, bot.ok, lef.ok, rig.ok), false);
+      // となりの白いラベルとくっついて片側の端が分からないときは、分かる側の端と、ラベルの縦横の比から決める
+      const go = (q, l, len) => { const k = len / Math.hypot(1, l.a); return [q[0] + k, q[1] + k * l.a]; };
+      if (okL) { const a = X(top, lef), d = X(bot, lef), len = dist(a, d) * RATIO; add([a, go(a, top, len), go(d, bot, len), d], Math.min(top.ok, bot.ok, lef.ok), true); }
+      if (okR) { const b = X(top, rig), c = X(bot, rig), len = dist(b, c) * RATIO; add([go(b, top, -len), b, c, go(c, bot, -len)], Math.min(top.ok, bot.ok, rig.ok), true); }
     }
     return out;
   }
@@ -267,6 +278,8 @@ const LabelOCR = (() => {
       for (const { d, t } of T) { let m = 0; for (let k = 0; k < 600; k++) m += n[k] === t[k] ? 1 : 0; per[d] = Math.max(per[d] || 0, m / 600); }
       const ranked = Object.entries(per).sort((x, y) => y[1] - x[1]);
       const best = { d: ranked[0][0], sc: ranked[0][1] }, second = ranked[1][1];
+      // 「1」は細いので、少しの太さの違いで点が下がる。はばが高さの半分もない数字は「1」だけなので、次点と差があれば確かとみなす
+      if (best.d === '1' && cw < ch * 0.5 && best.sc >= 0.7 && best.sc - second >= 0.08) best.sc = Math.max(best.sc, 0.85);
       digits += best.d; minScore = Math.min(minScore, best.sc); minMargin = Math.min(minMargin, best.sc - second); each.push({ d: best.d, sc: best.sc, mg: best.sc - second, x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1 });
     }
     return digits ? { digits, score: minScore, margin: minMargin, each } : null;
@@ -275,20 +288,32 @@ const LabelOCR = (() => {
   /* ---------- 入数 ----------
      右下の欄を広めに切り出し、左右の縦線を見つけてその中だけを読む。
      数字が切れている・欠けているおそれがあるときは、読めた分だけで決めずに why を返す（数えない）。 */
-  const QX = 0.79, QW = 0.205, QY = 0.75, QH = 0.25;
+  const QX = 0.765, QW = 0.235, QY = 0.75, QH = 0.25;
   function readQty(crop) {
     const raw = binarize(crop), { w, h, b } = raw, U = u => Math.round((u - QX) / QW * w);
     // 縦線：となりの列も合わせて、黒が欄の高さ近くまで続く所（数字の高さでは届かない長さ）
     const rule = new Uint8Array(w);
     for (let x = 1; x < w - 1; x++) { let run = 0, top = 0; for (let y = 0; y < h; y++) { const i = y * w + x; if (b[i] || b[i - 1] || b[i + 1]) { if (++run > top) top = run; } else run = 0; } rule[x] = top > h * 0.44 ? 1 : 0; }
+    // 欄の左右の線の組（幅はラベルの約10％）を右から順に試す。ラベルの外枠が少しずれて分かっていても、線を基準に読める
+    const lines = []; for (let x = 1; x < w - 1; x++) if (rule[x]) { const l = lines[lines.length - 1]; if (l && x - l[1] < w * 0.02) l[1] = x; else lines.push([x, x]); }
+    const pairs = [];
+    for (let j = lines.length - 1; j > 0; j--) for (let i = j - 1; i >= 0; i--) { const u = (lines[j][0] - lines[i][1]) / w * QW; if (u > 0.075 && u < 0.125 && lines[j][0] > U(0.875) && lines[i][1] > U(0.79)) pairs.push([lines[i][1], lines[j][0]]); }
+    for (const [l, r] of pairs) { const q = readCell(crop, raw, l, r, U, true); if (q.digits) return q; }
+    // 組で見つからないときは、決まった場所のあたりで片方ずつ探す
     let xl = -1, xr = -1;
     for (let x = U(0.825); x < U(0.885); x++) if (rule[x]) xl = x;
     for (let x = w - 2; x > U(0.915); x--) if (rule[x]) xr = x;
+    return readCell(crop, raw, xl, xr, U, false);
+  }
+  // 左の線 xl と右の線 xr（見えなければ -1）のあいだを読む
+  function readCell(crop, raw, xl, xr, U, pair) {
+    const { w, h } = raw;
     const x0 = xl >= 0 ? xl + 2 : 0, x1 = xr >= 0 ? xr - 1 : w, cell = sliceCols(raw, x0, x1), ink = trimEdges(cell);
     const r = readInk(ink, 0.12, 160); if (!r) return { why: 'none', rule: xl >= 0 };
-    // 右端から、すき間の小さい並びだけを1つの数とする（縦線が見えないときに「入数」の字を混ぜないため）
+    // 左の線が見えていれば、欄の中の数字はぜんぶ1つの数。見えないときだけ、「入数」の字を混ぜないよう右端からすき間の小さい並びをとる
+    // （「1」は細くて左右にすき間ができるので、数字1つ分のはばまでは続いているとみなす）
     const e = r.each, hh = Math.max(...e.map(c => c.y1 - c.y0 + 1)), dw = hh * 0.6; let k = e.length - 1;
-    while (k > 0 && e[k].x0 - e[k - 1].x1 < dw * 0.6) k--;
+    while (k > 0 && (xl >= 0 || e[k].x0 - e[k - 1].x1 < dw)) k--;
     const use = e.slice(k), first = use[0], last = use[use.length - 1];
     const res = { digits: use.map(c => c.d).join(''), score: Math.min(...use.map(c => c.sc)), margin: Math.min(...use.map(c => c.mg)), rule: xl >= 0, ink: null };
     res.ink = { w: cell.w, h, b: ink.b.slice() };
@@ -298,11 +323,11 @@ const LabelOCR = (() => {
     const dirty = (a, z) => { let n = 0; for (let y = y0; y <= y1; y++) for (let x = Math.max(0, Math.round(a)); x < Math.min(cell.w, Math.round(z)); x++) n += cell.b[y * cell.w + x]; return n > H * dw * 0.05; };
     const edge = Math.max(2, h * 0.02);  // 縦線のにじみは数えない
     if (first.x0 < dw * 0.12 && xl < 0) res.why = 'cut';
-    else if (dirty(Math.max(xl >= 0 ? edge : 0, first.x0 - dw * 0.6), first.x0 - 2)) res.why = 'left';
+    else if (dirty(xl >= 0 ? edge : first.x0 - dw, first.x0 - 2)) res.why = 'left';
     else if (dirty(last.x1 + 3, Math.min(xr >= 0 ? cell.w - edge : cell.w, last.x1 + dw * 0.6))) res.why = 'right';
     else if (use.some(c => c.y1 - c.y0 + 1 < hh * 0.8) || hh < h * 0.14 || hh > h * 0.5) res.why = 'size';
     // 入数は右づめの印字。右にあきがあれば、右の桁が光などで消えている
-    else if (last.x1 + x0 < U(0.9)) res.why = 'short';
+    else if (pair ? cell.w - last.x1 > (U(0.05) - U(0)) : last.x1 + x0 < U(0.9)) res.why = 'short';
     else if (glare(grayOf(crop), w, x0, cell, first, last, y0, y1, dw)) res.why = 'glare';
     return res;
   }
@@ -335,15 +360,20 @@ const LabelOCR = (() => {
   let keepForDebug = null;
   async function readLabelInner(src, debug, opts) {
     await init();
-    const quad = findQuad(src), lb = quad ? null : findLabelBox(src);
+    const quads = findQuads(src), lb = quads.length ? null : findLabelBox(src);
     // 上段（受注番号と黒四角）：ラベル上部を広めに切り出し、上下の太い罫線にはさまれた帯を探す
-    const strip = cropLabel(src, quad, lb, 0, 0, 0.6, 0.26, 320), soft = softness(strip);
+    const topOf = quad => {
+      const strip = cropLabel(src, quad, lb, 0, 0, 0.6, 0.26, 320), soft = softness(strip);
+      if (opts.maxSoft && soft > opts.maxSoft) return { quad, soft, blur: true };
+      const sb = binarize(strip), band = findTopBand(sb), tb = sliceRows(sb, band[0], band[1]), box = findBlackBox(tb), u = box ? (box[0] + box[1]) / 2 / tb.w * 0.6 : 0;
+      return { quad, soft, tb, box, good: u > 0.29 && u < 0.46 };
+    };
+    // 四隅の候補のうち、行番号の黒四角が決まった場所にあるものを使う（ラベルの中の枠線などを外枠と間違えないため）
+    let T = topOf(quads[0] || null), at = 0;
+    for (let k = 1; k < quads.length && !T.good; k++) { const t = topOf(quads[k]); if (t.good || (T.blur && !t.blur)) { T = t; at = k; } }
+    const { quad, soft, tb, box } = T;
     // ぶれたコマは読まずに次のコマを待つ（読み違いも、時間のかかる文字読み取りも減らせる）
-    if (opts.maxSoft && soft > opts.maxSoft) return { blur: true, soft, quad: !!quad };
-    const sb = binarize(strip);
-    const band = findTopBand(sb);
-    const tb = sliceRows(sb, band[0], band[1]);
-    const box = findBlackBox(tb);
+    if (T.blur) return { blur: true, soft, quad: !!quad };
     let order = null, line = null, lineScore = 0, qty = null, rawOrder = '', rawQty = '', shapeOrder = '', rawLine = null;
     if (box) {
       const x0 = firstPaperCol(tb, box[0]);
@@ -359,7 +389,12 @@ const LabelOCR = (() => {
     }
     const top = binToCanvas(tb);
     // 右下（入数）
-    const q = cropLabel(src, quad, lb, QX, QY, QW, QH, 240), qs = readQty(q);
+    let q = cropLabel(src, quad, lb, QX, QY, QW, QH, 240), qs = readQty(q);
+    // 入数の欄が見つからないのは、下の明るい物とつながって下の端を間違えているのかもしれない。上の段が合うほかの候補でも試す
+    if (quad && T.good && (!qs.digits || qs.why)) for (let k = at + 1, n = 0; k < quads.length && n < 2; k++) {
+      if (!topOf(quads[k]).good) continue; n++;
+      const c = cropLabel(src, quads[k], lb, QX, QY, QW, QH, 240), r = readQty(c); if (r.digits && !r.why && r.rule) { q = c; qs = r; break; }
+    }
     const sure = qs.digits && qs.score >= 0.82 && qs.margin >= 0.03;
     if (qs.digits && !qs.why && !sure) rawQty = await ocrDigits(binToCanvas(qs.ink));
     const mq = rawQty.replace(/-/g, '').match(/\d{1,4}/);
@@ -589,5 +624,5 @@ const LabelOCR = (() => {
     return dp[m][n];
   }
 
-  return { init, readLabel, readSheet, _dbg: { readInk, trimEdges, binarize, opening, findBarcodes, findQuad, cropLabel, readQty } };
+  return { init, readLabel, readSheet, _dbg: { readInk, trimEdges, binarize, opening, findBarcodes, findQuads, cropLabel, readQty } };
 })();
