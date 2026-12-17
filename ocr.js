@@ -576,11 +576,12 @@ const LabelOCR = (() => {
     return null;
   }
   // 1枚の画像から添付用シートを読む。バーコードが無ければ null
-  async function readSheet(src, debug) {
-    try { return await readSheetInner(src, debug); }
+  // again＝前のコマで読めたバーコード。印字の行番号を読むのは時間がかかるので、2コマ続けて同じに読めたときだけにする
+  async function readSheet(src, debug, again) {
+    try { return await readSheetInner(src, debug, again); }
     finally { freeAll(debug ? keepForDebug : null); keepForDebug = null; }
   }
-  async function readSheetInner(src, debug) {
+  async function readSheetInner(src, debug, again) {
     if (!zxReader()) return null;
     let code = null, box = null;
     for (const b of findBarcodes(src)) {
@@ -594,6 +595,7 @@ const LabelOCR = (() => {
     const res = { code, order: m ? m[1] : null, suffix: m ? Number(m[2]) : null, printed: '', printedLine: null };
     if (!m) { res.orderOnly = /^\d{9}$/.test(code); return res; }
     if (m[3]) return res;  // 18桁の形は、真上に行番号の印字がない（行番号はバーコードで決める）
+    if (again !== undefined && again !== code) return res;
     // バーコードの真上の印字「123456789 ― 3」を読む
     await init();
     const tx = Math.max(0, box.x - box.w * 0.1), ty = Math.max(0, box.y - box.h * 1.9), tw = Math.min(src.width - tx, box.w * 1.15), th = Math.max(4, box.y + box.h * 0.1 - ty);

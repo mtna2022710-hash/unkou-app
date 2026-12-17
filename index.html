@@ -347,6 +347,8 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 .readout{position:absolute;left:0;right:0;top:calc(38% + 28vw + 40px);text-align:center;color:#ffd9b8;font-size:12px;text-shadow:0 1px 2px #000;z-index:2}
 .result{position:absolute;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom) + 12px);z-index:2;background:var(--surface);color:var(--ink);border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:6px;border:3px solid transparent}
 .result[hidden]{display:none} .result.ok{border-color:var(--ok)} .result.bad{border-color:var(--bad)} .result.warn{border-color:var(--warn)}
+.result.old{border-color:var(--line)} .result.old>*{opacity:.45} .result.old::before{content:'1つ前に読んだ分です';font-weight:700;font-size:16px;color:var(--ink)}
+.undo-list{display:flex;flex-direction:column;max-height:38vh;overflow:auto} .undo-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)} .undo-row .k{display:block}
 .result .t{font-size:20px;font-weight:700}
 .result .row .btn{flex:1}
 .flash{position:absolute;inset:0;z-index:1;pointer-events:none;opacity:0;transition:opacity .25s}
@@ -391,7 +393,7 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
   <video id="video" playsinline muted autoplay></video>
   <canvas id="view"></canvas>
   <div class="flash" id="flash"></div>
-  <div class="topbar"><button id="close-scan">閉じる</button><span id="scan-count"></span><button id="undo-scan">1つ戻す</button></div>
+  <div class="topbar"><button id="close-scan">閉じる</button><span id="scan-count"></span><button id="undo-scan">取り消し</button></div>
   <div class="guide" id="guide"><span>ラベル全体をこの枠の中に入れる</span></div>
   <div class="hint" id="hint">添付用は、バーコードを枠の中に</div>
   <div class="readout" id="readout"></div>
@@ -399,15 +401,15 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 </div>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
-<script src="ocr.js?v=4"></script>
-<script src="label.js?v=6"></script>
+<script src="ocr.js?v=5"></script>
+<script src="label.js?v=7"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script src="maps-config.js?v=2"></script>
 <script src="firebase-config.js?v=1"></script>
 <script src="xls.js?v=1"></script>
-<script src="cloud.js?v=25"></script>
+<script src="cloud.js?v=26"></script>
 <script>
 (() => {
 // 試作のダミーデータは 11/25 の想定。本物のCSVを取り込んだら、本当の今日の日付で動く（useRealDates）

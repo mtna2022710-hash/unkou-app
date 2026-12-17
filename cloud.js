@@ -117,6 +117,7 @@ function enter() {
   if (C.role === 'shipper' || !['board', 'yoi', 'add', 'records', 'master'].includes(S.a.page)) S.a.page = 'board';
   let first = true, firstMembers = true;
   document.body.dataset.role = C.role;
+  resendLoads();
 
   unsubs.push(db.collection('members').onSnapshot(qs => {
     C.members = qs.docs.map(d => ({ ...d.data(), email: d.id })).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ja'));
@@ -279,7 +280,14 @@ function readMarks() {   // 覚えている既読の時刻から、何件目ま�
 
 // 照合：読んだ1件だけを足す（取り消しは1件だけ引く）。まるごと書き直すと、同じログインの別のスマホが読んだ分を消してしまうため。
 //   change: { add: 記録 } / { del: 記録 } / { clear: true }
-const sending = new Map();   // まだ送り終わっていない分（key → [change]）。届いたデータに重ねて、画面から一瞬消えるのを防ぐ
+// 送り終わるまで、スマホ（localStorage）にも控えを残す。送る前にアプリを閉じても、保存に失敗しても、次に開いたときに送り直す。
+// 同じ記録を2回送っても1件のまま（arrayUnion / arrayRemove）なので、数が増えることはない
+const sending = new Map();   // まだ送り終わっていない分（key → [change]）。届いたデータに重ねて、画面から消えるのを防ぐ
+const unsentKey = () => 'mu.unsent.' + C.email;
+function keepUnsent() {
+  const o = {}; sending.forEach((v, k) => { const w = v.filter(c => !c.clear); if (w.length) o[k] = w; });
+  try { if (Object.keys(o).length) localStorage.setItem(unsentKey(), JSON.stringify(o)); else localStorage.removeItem(unsentKey()); } catch (e) {}
+}
 const sameScan = (a, b) => a.t === b.t && a.order === b.order && a.line === b.line;
 function withPending(key, scans) {
   let out = scans.slice();
@@ -292,13 +300,31 @@ function withPending(key, scans) {
 }
 C.saveLoad = (key, change) => {
   if (!C.on || !change) return;
-  const [date, driver, tab] = key.split('|'), F = firebase.firestore.FieldValue;
-  const scans = change.clear ? [] : change.add ? F.arrayUnion(change.add) : F.arrayRemove(change.del);
-  sending.set(key, [...(sending.get(key) || []), change]);
-  const end = () => sending.set(key, (sending.get(key) || []).filter(c => c !== change));
-  db.collection('loads').doc(key).set({ date, driver, tab, scans, upd: ts() }, { merge: true })
-    .then(end, e => { end(); A.toast('照合を保存できませんでした：' + errText(e)); });
+  // やり直し＝それまでの分は送り直さない。取り消し＝まだ送れていない同じ記録は、もう送り直さない
+  const before = (sending.get(key) || []).filter(c => !change.clear && !(change.del && c.add && sameScan(c.add, change.del)));
+  sending.set(key, [...before, change]); keepUnsent();
+  sendLoad(key, change, 0);
 };
+function sendLoad(key, change, tries) {
+  const [date, driver, tab] = key.split('|'), F = firebase.firestore.FieldValue, who = C.email;
+  const scans = change.clear ? [] : change.add ? F.arrayUnion(change.add) : F.arrayRemove(change.del);
+  db.collection('loads').doc(key).set({ date, driver, tab, scans, upd: ts() }, { merge: true }).then(() => {
+    if (C.email !== who) return;
+    sending.set(key, (sending.get(key) || []).filter(c => c !== change)); keepUnsent();
+  }, e => {
+    if (!C.on || C.email !== who || !(sending.get(key) || []).includes(change)) return;
+    A.toast('照合をまだ送れていません（スマホには残っています）：' + errText(e));
+    if (tries < 5) setTimeout(() => { if (C.on && C.email === who && (sending.get(key) || []).includes(change)) sendLoad(key, change, tries + 1); }, 5000 * (tries + 1));
+  });
+}
+// ログインしたとき：前に送りきれなかった今日の分を画面に戻して、送り直す
+function resendLoads() {
+  sending.clear();
+  let o = {}; try { o = JSON.parse(localStorage.getItem(unsentKey()) || '{}') || {}; } catch (e) {}
+  Object.entries(o).forEach(([key, list]) => { if (key.split('|')[0] >= daysAgo(0) && Array.isArray(list)) sending.set(key, list); });
+  keepUnsent();
+  sending.forEach((list, key) => { A.S.loads[key] = withPending(key, []); list.forEach(c => sendLoad(key, c, 0)); });
+}
 
 /* ---------- 配送データの取り込み（荷主様のExcel・CSV → みんなの配送データ）：荷主様だけ ----------
    ファイルは「その日の全部」が入っている約束。ファイルにない行はキャンセルの印を付ける（データは消さない） */

@@ -11,9 +11,8 @@ const rowsAll = () => ctx.rows();
 const current = () => ctx.current();
 const scans = () => ctx.scans();
 const save = change => ctx.save(change);
-// 記録を1件足す。このスマホで読んだ分は覚えておく（「1つ戻す」で、別のスマホが読んだ分を消さないため）
-let mine = [];
-function addScan(s) { scans().push(s); mine.push(s.t); save({ add: s }); }
+// 記録を1件足す
+function addScan(s) { scans().push(s); save({ add: s }); }
 // 受注番号の一覧が変わったか（振り分け・CSV入れ替え）を見るための目印
 const rowsKey = () => { const r = rowsAll(); return r.length + '|' + (r[0]?.order || '') + '|' + (r[r.length - 1]?.order || ''); };
 // 添付用シートを読んだ行は「att:」付きで覚える（入数は足さない）
@@ -53,7 +52,7 @@ function resetRead() { pending = null; stable = 0; partial = 0; partKey = null; 
 async function openScan() {
   try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch (e) {}
   try { AC ||= new (window.AudioContext || window.webkitAudioContext)(); AC.resume(); } catch (e) {}
-  $('scan').hidden = false; $('result').hidden = true; setHint('カメラを起動しています…'); restarts = 0;
+  $('scan').hidden = false; $('result').hidden = true; delete $('result').dataset.sticky; delete $('result').dataset.code; undoing = false; sheetPend = null; lastBad = null; setHint('カメラを起動しています…'); restarts = 0;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } }, audio: false });
   } catch (e) { setHint('カメラを使えませんでした。設定でカメラを許可してください'); return; }
@@ -64,8 +63,18 @@ async function openScan() {
   setHint(HINT); updateCount();
   running = true; resetRead(); softCam = false; lastKey = null; emptyCount = 0; loop();
 }
-function closeScan() { running = false; if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; $('scan').hidden = true; ctx.refresh(); }
+function closeScan() { running = false; undoing = false; delete $('result').dataset.sticky; delete $('result').dataset.code; if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; $('scan').hidden = true; ctx.refresh(); }
 function setHint(t) { $('hint').textContent = t; }
+// 結果の箱は「いま写っている物」の分だけを緑や黄色で出す。紙やラベルが変わった・外れたら「1つ前に読んだ分」と灰色にする。
+// 前の「そろった」が出たままだと、次の紙も読めたように見えて、リストでは未完了になるため
+let resAt = 0;   // 出している結果の物を、最後に読めた時
+function seen() { resAt = Date.now(); $('result').classList.remove('old'); }
+function setOld() {
+  const el = $('result');
+  if (el.hidden || el.dataset.sticky || el.classList.contains('old') || !/\b(ok|warn)\b/.test(el.className)) return;
+  el.classList.add('old'); $('guide').classList.remove('hit'); setHint('まだ読めていません。次の分を枠の中に');
+}
+
 function updateCount() { const t = tally(), list = current(); $('scan-count').textContent = `${list.filter(r => stateOf(r, t) === 'done').length} / ${list.length}行`; }
 
 // 映像はSafariに映させず、アプリが1コマずつ画面の板（canvas）に描く。
@@ -115,7 +124,7 @@ const grabCanvas = document.createElement('canvas');
 async function loop() {
   let fails = 0;
   while (running) {
-    if (document.hidden) { await new Promise(r => setTimeout(r, 500)); continue; }
+    if (document.hidden || undoing) { await new Promise(r => setTimeout(r, undoing ? 100 : 500)); lastTAt = Date.now(); continue; }
     // カメラが止まっていたら（映像が来ない・止められた）立ち上げ直す
     const tr = stream && stream.getVideoTracks()[0], v = $('video');
     if (v.paused) v.play().catch(() => {});
@@ -129,15 +138,19 @@ async function loop() {
     if (c) {
       lastW = c.width;
       try {
-        const sh = await LabelOCR.readSheet(c);
+        const sh = await LabelOCR.readSheet(c, null, sheetPend && sheetPend.code);
+        if (!running) return;
+        if (undoing) continue;
         if (sh) { handleSheet(sh); blurAt = 0; }
         else {
           const r = await LabelOCR.readLabel(c, null, { known: knownSet(), twins: twinSet(), maxSoft: softCam ? SOFT_MAX : SOFT });
           if (!running) return;
+          if (undoing) continue;
           if (r.soft <= SOFT) softCam = false;
           busy = r.quad;
           if (r.blur) handleBlur(r); else { blurAt = 0; handle(r); }
         }
+        if (Date.now() - resAt > 700) setOld();
         fails = 0;
       }
       catch (e) { console.error(e); if (++fails >= 5) { fails = 0; await restartCamera(); } }
@@ -242,7 +255,7 @@ function handle(r) {
   }
   emptyCount = 0; goneAt = 0;
   const row = `${r.order}-${r.line}-`, key = row + (r.qty ?? '?'), same = !!lastKey && lastKey.startsWith(row);
-  if (same) seenAt = now;
+  if (same) { seenAt = now; seen(); }
   // 続けて同じに読めた回数。ほとんど同じ瞬間のコマは1回と数える。入数だけ読めなかったコマは、はさまっても気にしない
   dropOld(now);
   if (key === pending) { if (now - stableAt >= 80) { stable++; stableAt = now; } }
@@ -275,7 +288,7 @@ function handle(r) {
   showResult(r, j); updateCount();
 }
 function showResult(r, j) {
-  const el = $('result');
+  const el = $('result'); delete el.dataset.code;
   if (j.ok) {
     const rest = j.hit.qty - j.got;   // まだ足りない数（0なら、この行はそろった）
     el.className = 'result ' + (rest === 0 ? 'ok' : 'warn');
@@ -290,13 +303,13 @@ function showResult(r, j) {
     el.innerHTML = `<div class="t">${esc(j.msg)}</div><div class="k">読み取り：${esc(r.order)} − 行${r.line} ・ 入数 ${r.qty ?? '？'}　（読み間違いなら、もう一度かざしてください）</div>`;
     beep(false); flash('bad');
   }
-  el.hidden = false; delete el.dataset.sticky;
+  el.hidden = false; delete el.dataset.sticky; seen();
 }
 function askQty(r) {
   const list = current(), hit = list.find(x => x.order === r.order && x.line === r.line); if (!hit) return;
   const got = tally()[`${r.order}-${r.line}`] || 0, rest = Math.max(1, hit.qty - got), el = $('result'), id = `q:${r.order}-${r.line}`;
   if (el.dataset.sticky === id && !el.hidden) return;   // 出したままなら作り直さない（入れている途中の数字を消さないため）
-  el.className = 'result warn'; el.dataset.sticky = id;
+  el.className = 'result warn'; el.dataset.sticky = id; delete el.dataset.code;
   el.innerHTML = `<div class="t">行${r.line}　${esc(hit.product)}</div><div class="k">入数がはっきり読めません。ラベルの入数を見て入れてください（この行はあと ${rest}）</div>
     <div class="row"><input id="q-num" type="number" inputmode="numeric" min="1" placeholder="入数" style="flex:1;min-width:0;font-size:20px;text-align:center"><button class="btn primary" id="q-add">この数で数える</button></div>
     <div class="row"><button class="btn" id="q-rest">入数 ${rest} で数える</button><button class="btn" id="q-skip">やめる</button></div>`;
@@ -333,24 +346,28 @@ function handleSheet(r) {
   $('readout').textContent = `読み：添付用 バーコード ${r.code}・印字 ${r.printed || '―'}（行 ${r.printedLine ?? '―'}）（${lastW}px・${vidInfo()}）`;
   emptyCount = 0; pending = null; stable = 0; partial = 0;
   const key = 'att-' + r.code;
-  if (lastKey === key) { if (!$('result').dataset.sticky) setHint('添付用は読み取り済み。次へ'); return; }
+  if (lastKey === key) { sheetPend = null; seen(); if (!$('result').dataset.sticky) setHint('添付用は読み取り済み。次へ'); return; }
+  // 一瞬読めなかっただけで、同じ紙がまだ写っている（もう一度「読んだ」とは言わない）
+  if ($('result').dataset.code === r.code && !$('result').hidden && r.order && isAtt({ order: r.order, line: Number($('result').dataset.line) }, tally())) { lastKey = key; sheetPend = null; seen(); $('guide').classList.add('hit'); setHint('添付用は読み取り済み。次へ'); return; }
+  if (sheetPend && Date.now() - sheetPend.t > 3000) sheetPend = null;   // 間があいたら数え直す
   // 新しい指図書には、受注番号だけのバーコードもある。行が決まらないので、右下のほうを読んでもらう
   if (r.orderOnly) { if (!$('result').dataset.sticky) setHint('受注番号だけのバーコードです。紙の右下のバーコードを枠に入れてください'); return; }
   if (!r.order) {
     // 切れ端だけ読めたときに注意を出さないよう、2回続けて同じに読めたときだけ知らせる
-    if (!sheetPend || sheetPend.code !== r.code) { sheetPend = { code: r.code, n: 1, last: null }; return; }
+    if (!sheetPend || sheetPend.code !== r.code) { sheetPend = { code: r.code, n: 1, last: null, t: Date.now() }; return; }
     if (lastBad !== key) { lastBad = key; showSheetBad(r, `このバーコードは添付用の形ではありません（${r.code}）`); }
     return;
   }
   // 行番号はバーコードで決まるので待たない。印字の行番号がバーコードと違って読めたときだけ、
   // 読み間違いでないか確かめる（2回続けて同じに読めたら信じる。3回までに確かめられなければバーコードを使う）
-  if (!sheetPend || sheetPend.code !== r.code) sheetPend = { code: r.code, n: 0, last: null };
-  sheetPend.n++;
-  // 18桁の形は線が細かいので、2回同じに読めてから決める
-  if (r.code.length > 11 && sheetPend.n < 2) { setHint(`添付用 ${r.order} … 確かめています`); return; }
+  if (!sheetPend || sheetPend.code !== r.code) sheetPend = { code: r.code, n: 0, last: null, t: 0 };
+  sheetPend.n++; sheetPend.t = Date.now();
+  if (sheetPend.n === 2) setOld();   // 別の紙に変わった
+  // このバーコードには読み違いを見つける仕組み（検査用の数字）がないので、どの形も2コマ続けて同じに読めてから決める
+  if (sheetPend.n < 2) { setHint(`添付用 ${r.order} … 確かめています`); return; }
   if (r.printedLine && r.printedLine !== lineOfCode(r) && sheetPend.last !== r.printedLine) {
     sheetPend.last = r.printedLine; r.printedLine = null;
-    if (sheetPend.n < 3) { setHint(`添付用 ${r.order} … 行番号を確かめています`); return; }
+    if (sheetPend.n < 4) { setHint(`添付用 ${r.order} … 行番号を確かめています`); return; }
   }
   const v = resolveSheet(r);
   if (v.choices) { lastKey = key; askLine(r, v.choices, v.differ); return; }
@@ -366,22 +383,25 @@ function commitSheet(r, line, how) {
     if (how === 'printed' || how === 'chosen') learn(r, line);
     addScan({ order: r.order, line, qty: 0, att: true, code: r.code, how, t: Date.now() });
   }
+  // 本当に記録に入ったのを確かめてから「そろった」を出す
+  if (!isAtt(j.hit, tally())) { showSheetBad(r, '記録できませんでした。もう一度読んでください', line); lastKey = null; return; }
   $('guide').classList.add('hit');
-  const el = $('result'); delete el.dataset.sticky; el.className = 'result ok';
-  el.innerHTML = `<div class="row between"><span class="pill p-ok">${already ? '読み取り済み' : 'そろった'}</span><span class="k">添付用・${esc(r.order)}</span></div>
+  const el = $('result'); delete el.dataset.sticky; el.className = 'result ' + (already ? 'warn' : 'ok');
+  el.innerHTML = `<div class="row between"><span class="pill ${already ? 'p-warn' : 'p-ok'}">${already ? 'この紙は前に読んであります' : 'そろった'}</span><span class="k">添付用・${esc(r.order)}</span></div>
     <div class="t">行${line}　${esc(j.hit.product)}</div>
     <div>数量 <b style="font-size:20px">${j.hit.qty}</b> <span class="k">← シートの受注数量と同じか見てください</span></div>
     <div class="k">バーコード ${esc(r.code)}</div>`;
-  el.hidden = false; beep(true); flash('ok'); updateCount();
+  el.dataset.code = r.code; el.dataset.line = line;
+  el.hidden = false; seen(); beep(already ? 'part' : true); flash(already ? 'part' : 'ok'); updateCount();
 }
 function showSheetBad(r, msg, line) {
-  const el = $('result'); delete el.dataset.sticky; el.className = 'result bad';
+  const el = $('result'); delete el.dataset.code; delete el.dataset.sticky; el.className = 'result bad';
   el.innerHTML = `<div class="t">${esc(msg)}</div><div class="k">添付用：${esc(r.order || '')}${line ? ` − 行${line}` : ''}（バーコード ${esc(r.code)}）</div>`;
   el.hidden = false; beep(false); flash('bad');
 }
 // 行番号が決められないとき：シートを見て選んでもらう
 function askLine(r, lines, differ) {
-  const el = $('result'); el.className = 'result warn'; el.dataset.sticky = '1';
+  const el = $('result'); delete el.dataset.code; el.className = 'result warn'; el.dataset.sticky = '1';
   el.innerHTML = `<div class="t">添付用 ${esc(r.order)}</div><div class="k">${differ ? `バーコードでは行${lines[0]}、印字は行${lines[1]}と読めました。` : '行番号が読めません。'}シートの「部番」を見て選んでください</div>
     ${lines.map(l => { const x = rowsAll().find(y => y.order === r.order && y.line === l); return `<button class="btn" data-pick="${l}" style="justify-content:flex-start;text-align:left">行${l}　${esc(x ? x.product : '')}　数量 ${x ? x.qty : '?'}</button>`; }).join('')}
     <button class="btn" id="pick-skip">やめる</button>`;
@@ -391,8 +411,30 @@ function askLine(r, lines, differ) {
 }
 
 $('close-scan').onclick = closeScan;
-$('undo-scan').onclick = () => { const arr = scans(), my = arr.filter(x => mine.includes(x.t)), s = my[my.length - 1] || arr[arr.length - 1]; if (s) { arr.splice(arr.indexOf(s), 1); mine = mine.filter(t => t !== s.t); save({ del: s }); } updateCount(); lastKey = null; if (s) { const el = $('result'); el.className = 'result warn'; el.innerHTML = `<div class="t">1つ戻しました</div><div class="k">${esc(s.order)} − 行${s.line}・${s.att ? '添付用' : `入数 ${s.qty}`}</div>`; el.hidden = false; } };
-
+// 取り消し：読んだ分を新しい順に出して、名前を見て選んでもらう（続けて押して、関係ない伝票の「そろった」まで消さないため）
+let undoing = false;
+const UNDO_MAX = 6;
+function showUndo(gone) {
+  undoing = true;
+  const el = $('result'), list = scans().slice(-UNDO_MAX).reverse();
+  el.className = 'result warn'; el.dataset.sticky = 'undo'; delete el.dataset.code;
+  const name = s => { const x = rowsAll().find(y => y.order === s.order && y.line === s.line); return `行${s.line}　${esc(x ? x.product : '')}`; };
+  const what = s => s.att ? '添付用・そろった' : `入数 ${s.qty}`;
+  const back = s => { const x = current().find(y => y.order === s.order && y.line === s.line); return x && stateOf(x, tally()) === 'none'; };
+  el.innerHTML = `<div class="t">${gone ? '取り消しました' : list.length ? 'どれを取り消しますか' : '取り消せる記録がありません'}</div>
+    ${gone ? `<div class="k">${esc(gone.order)}　${name(gone)}（${what(gone)}）${back(gone) ? '<br>この行は、リストで「まだ」に戻りました' : ''}</div>` : ''}
+    <div class="undo-list">${list.map((s, i) => `<div class="undo-row"><div><b>${name(s)}</b><span class="k">${esc(s.order)}・${what(s)}</span></div><button class="btn" data-undo="${i}">取り消す</button></div>`).join('')}</div>
+    <button class="btn primary" id="undo-done">読み取りに戻る</button>`;
+  el.hidden = false;
+  el.querySelectorAll('[data-undo]').forEach(b => b.onclick = () => {
+    const s = list[Number(b.dataset.undo)], arr = scans(), i = arr.findIndex(x => x.t === s.t && x.order === s.order && x.line === s.line);
+    if (i >= 0) save({ del: arr.splice(i, 1)[0] });
+    updateCount(); showUndo(s);
+  });
+  $('undo-done').onclick = endUndo;
+}
+function endUndo() { if (!undoing) return; undoing = false; const el = $('result'); delete el.dataset.sticky; el.hidden = true; lastKey = null; lastBad = null; sheetPend = null; resetRead(); $('guide').classList.remove('hit'); setHint(HINT); }
+$('undo-scan').onclick = () => { if (undoing) endUndo(); else showUndo(); };
 
 window.LabelCheck = { attach(c) { ctx = c; }, open: openScan, isOpen: () => running, tally, stateOf, isAtt };
 })();
