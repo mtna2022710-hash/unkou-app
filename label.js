@@ -45,6 +45,11 @@ function flash(kind) { const f = $('flash'); f.className = 'flash ' + kind; setT
 
 /* ---------- カメラ ---------- */
 let lastT = -1, lastTAt = Date.now(), lastBad = null, lastW = 0, stream = null, running = false, pending = null, stable = 0, lastKey = null, emptyCount = 0, partial = 0;
+// 時刻の目印：pendAt＝同じ読みが始まった時 / stableAt＝最後に数えた一致 / seenAt＝読み取り済みのラベルを最後に読めた時
+//             goneAt＝ラベルが画面から消えた時 / partAt＝入数だけ読めない状態が始まった時 / blurAt＝ぶれ始めた時
+let pendAt = 0, stableAt = 0, seenAt = 0, goneAt = 0, partAt = 0, partKey = null, blurAt = 0, softCam = false, readT = -1, readAt = 0;
+const HINT = '添付用は、バーコードを枠の中に';
+function resetRead() { pending = null; stable = 0; partial = 0; partKey = null; blurAt = 0; goneAt = 0; }
 async function openScan() {
   try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch (e) {}
   try { AC ||= new (window.AudioContext || window.webkitAudioContext)(); AC.resume(); } catch (e) {}
@@ -56,8 +61,8 @@ async function openScan() {
   await v.play().catch(() => {}); startDraw(); lastTAt = Date.now();
   setHint('読み取りの準備をしています…（初回は少し時間がかかります）');
   await LabelOCR.init();
-  setHint('ラベルか、添付用のバーコードを枠に合わせてください'); updateCount();
-  running = true; pending = null; stable = 0; lastKey = null; emptyCount = 0; loop();
+  setHint(HINT); updateCount();
+  running = true; resetRead(); softCam = false; lastKey = null; emptyCount = 0; loop();
 }
 function closeScan() { running = false; if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; $('scan').hidden = true; ctx.refresh(); }
 function setHint(t) { $('hint').textContent = t; }
@@ -97,7 +102,7 @@ function startDraw() { if (!drawing) { drawing = true; requestAnimationFrame(dra
 function grabGuide() {
   const m = coverMap(); if (!m) return null;
   const sr = $('scan').getBoundingClientRect(), g = $('guide').getBoundingClientRect();
-  const mg = 0.06; // 枠の外も少し含める
+  const mg = 0.1; // 枠の外も少し含める（少しはみ出しても四隅が入るように）
   let sx = (g.left - sr.left - m.ox) / m.s - g.width / m.s * mg, sy = (g.top - sr.top - m.oy) / m.s - g.height / m.s * mg;
   let sw = g.width / m.s * (1 + 2 * mg), sh = g.height / m.s * (1 + 2 * mg);
   sx = Math.max(0, sx); sy = Math.max(0, sy); sw = Math.min(m.vw - sx, sw); sh = Math.min(m.vh - sy, sh);
@@ -117,18 +122,49 @@ async function loop() {
     if (v.currentTime !== lastT) { lastT = v.currentTime; lastTAt = Date.now(); }
     if (!tr || tr.readyState === 'ended' || Date.now() - lastTAt > 4000) { await restartCamera(); lastTAt = Date.now(); continue; }
     if (tr.muted || !v.videoWidth) { await new Promise(r => setTimeout(r, 200)); continue; }
-    const c = grabGuide();
+    // 同じコマは2回読まない（新しいコマが来たらすぐ読む）
+    if (v.currentTime === readT && Date.now() - readAt < 250) { await new Promise(r => setTimeout(r, 12)); continue; }
+    readT = v.currentTime; readAt = Date.now();
+    const c = grabGuide(); let busy = false;
     if (c) {
       lastW = c.width;
       try {
         const sh = await LabelOCR.readSheet(c);
-        if (sh) handleSheet(sh); else handle(await LabelOCR.readLabel(c, null, { known: knownSet(), twins: twinSet() }));
+        if (sh) { handleSheet(sh); blurAt = 0; }
+        else {
+          const r = await LabelOCR.readLabel(c, null, { known: knownSet(), twins: twinSet(), maxSoft: softCam ? SOFT_MAX : SOFT });
+          if (!running) return;
+          if (r.soft <= SOFT) softCam = false;
+          busy = r.quad;
+          if (r.blur) handleBlur(r); else { blurAt = 0; handle(r); }
+        }
         fails = 0;
       }
       catch (e) { console.error(e); if (++fails >= 5) { fails = 0; await restartCamera(); } }
     }
-    await new Promise(r => setTimeout(r, 120));
+    // ラベルが写っているあいだは休まず読む。写っていないときは休んで、電池と熱をおさえる
+    await new Promise(r => setTimeout(r, busy ? 25 : 120));
   }
+}
+// ぶれの大きさの上限。ふだんは SOFT まで。どうしてもくっきりしないカメラのときだけ SOFT_MAX まで許す
+const SOFT = 15, SOFT_MAX = 22;
+function handleBlur(r) {
+  const now = Date.now();
+  if (!r.quad) { blurAt = 0; unread(false); return; }
+  blurAt ||= now; goneAt = 0; dropOld(now);
+  if (now - blurAt > 2500) softCam = true;
+  if (lastKey && now - seenAt > 2500) releaseKey();
+  if (now - blurAt > 600 && !$('result').dataset.sticky) setHint('ぶれています。少しのあいだ止めてください');
+}
+// 途中まで読めた記録は1.5秒で捨てる（そのあいだの読めないコマは気にしない）
+function dropOld(now) { if (pending && now - stableAt > 1500) { pending = null; stable = 0; } }
+function releaseKey() { lastKey = null; $('guide').classList.remove('hit'); }
+// 読めなかったコマ。読み取り済みのラベルがまだ写っているのに、一瞬読めなかっただけで「次のラベル」と数えないよう、
+// ラベルが0.5秒消えるか、写っていても2.5秒読めないときだけ、次のラベルを受け付ける
+function unread(quad) {
+  const now = Date.now(); emptyCount++; dropOld(now);
+  goneAt = quad ? 0 : goneAt || now;
+  if (lastKey ? (goneAt && now - goneAt >= 500) || now - seenAt > 2500 : emptyCount >= 2) releaseKey();
 }
 let restarting = false;
 async function restartCamera() {
@@ -142,7 +178,7 @@ async function restartCamera() {
     const old = $('video'); old.srcObject = null;
     const v = old.cloneNode(false); v.removeAttribute('style'); v.muted = true; v.playsInline = true; old.replaceWith(v);
     v.srcObject = stream; lastT = -1; lastDrawT = -1; await v.play().catch(() => {}); startDraw();
-    setHint('ラベルか、添付用のバーコードを枠に合わせてください');
+    setHint(HINT);
   } catch (e) { setHint('カメラを使えませんでした。閉じてもう一度開いてください'); await new Promise(r => setTimeout(r, 1500)); }
   finally { restarting = false; }
 }
@@ -198,35 +234,43 @@ function handle(r) {
   const raw = `読み：受注 ${r.shapeOrder || '―'} / ${r.orderDigits || '―'}・行 ${r.line ?? '―'}・入数 ${r.qty ?? '―'}（${lastW}px・${vidInfo()}）`;
   r = resolveOrder(r);
   $('readout').textContent = raw;
-  const guide = $('guide');
+  const guide = $('guide'), now = Date.now();
   if (!r.order || !r.line) {
-    emptyCount++; if (emptyCount >= 2) { lastKey = null; guide.classList.remove('hit'); }
-    pending = null; stable = 0;
-    if (!$('result').dataset.sticky) setHint(r.order ? `受注番号 ${r.order} … 行番号を読んでいます` : r.twinOf ? `似た受注番号があるので確かめています…（${r.twinOf}）` : 'ラベルか、添付用のバーコードを枠に合わせてください');
+    unread(r.quad);
+    if (!$('result').dataset.sticky) setHint(r.order ? (r.quad ? `受注番号 ${r.order} … 行番号を読んでいます` : 'ラベル全体を枠の中に入れてください') : r.twinOf ? `似た受注番号があるので確かめています…（${r.twinOf}）` : r.quad ? 'ラベルを読んでいます…' : HINT);
     return;
   }
-  emptyCount = 0;
-  const key = `${r.order}-${r.line}-${r.qty ?? '?'}`;
-  if (key === pending) stable++; else { pending = key; stable = 1; }
-  if (lastKey && key.startsWith(lastKey.split('-').slice(0,2).join('-') + '-')) {
+  emptyCount = 0; goneAt = 0;
+  const row = `${r.order}-${r.line}-`, key = row + (r.qty ?? '?'), same = !!lastKey && lastKey.startsWith(row);
+  if (same) seenAt = now;
+  // 続けて同じに読めた回数。ほとんど同じ瞬間のコマは1回と数える。入数だけ読めなかったコマは、はさまっても気にしない
+  dropOld(now);
+  if (key === pending) { if (now - stableAt >= 80) { stable++; stableAt = now; } }
+  else if (r.qty != null || !pending || !pending.startsWith(row)) { pending = key; stable = 1; pendAt = stableAt = now; }
+  if (same) {
     // 同じ行で入数の違うラベル＝別の荷物。足しても伝票の数を超えないときだけ、4回同じに読めたら続けて数える
     const h = current().find(x => x.order === r.order && x.line === r.line), got = tally()[`${r.order}-${r.line}`] || 0, rest = h ? h.qty - got : 0;
     const next = r.qty != null && key !== lastKey && /-\d+$/.test(lastKey) && rest > 0 && r.qty <= rest;
-    if (!next || stable < 4) {
+    if (!next || stable < 4 || now - pendAt < 700) {
       setHint(rest > 0 ? `読み取り済み。この行はまだあと ${rest}` : '読み取り済み。次のラベルへ');
       return;
     }
   }
-  if (r.qty == null) { setHint(`受注番号 ${r.order}・行${r.line} … 入数を読んでいます`); partial++; if (partial >= 4) askQty(r); return; }
-  partial = 0;
+  if (r.qty == null) {
+    setHint(r.qtyWhy === 'glare' ? '入数が光っています。角度を少し変えてください' : r.quad ? `受注番号 ${r.order}・行${r.line} … 入数を読んでいます` : 'ラベル全体を枠の中に入れてください');
+    if (partKey !== row) { partKey = row; partial = 0; partAt = now; }
+    if (++partial >= 4 && now - partAt >= 1500) askQty(r);
+    return;
+  }
+  partial = 0; partKey = null;
   if (stable < (twinSet().has(r.order) ? 3 : 2)) { setHint(`受注番号 ${r.order}・行${r.line}・入数 ${r.qty} を確認中…`); return; }
   const j = judge(r);
   if (!j.ok) {
     // まちがいの警告は、3回続けて同じ読みのときだけ。ラベルはロックしない（正しく読めたらすぐ数える）
-    if (stable < 3 || key === lastBad) return;
+    if (stable < 3 || now - pendAt < 400 || key === lastBad) return;
     lastBad = key; showResult(r, j); return;
   }
-  lastKey = key; lastBad = null; guide.classList.add('hit');
+  lastKey = key; seenAt = now; lastBad = null; guide.classList.add('hit');
   addScan({ order: r.order, line: r.line, qty: r.qty, t: Date.now() });
   showResult(r, j); updateCount();
 }
@@ -250,13 +294,17 @@ function showResult(r, j) {
 }
 function askQty(r) {
   const list = current(), hit = list.find(x => x.order === r.order && x.line === r.line); if (!hit) return;
-  const got = tally()[`${r.order}-${r.line}`] || 0, rest = Math.max(1, hit.qty - got), el = $('result');
-  el.className = 'result warn'; el.dataset.sticky = '1';
-  el.innerHTML = `<div class="t">行${r.line}　${esc(hit.product)}</div><div class="k">入数が読めません。ラベルの入数を見て押してください</div>
-    <div class="row"><button class="btn primary" id="q-rest">入数 ${rest} で数える</button><button class="btn" id="q-skip">やめる</button></div>`;
+  const got = tally()[`${r.order}-${r.line}`] || 0, rest = Math.max(1, hit.qty - got), el = $('result'), id = `q:${r.order}-${r.line}`;
+  if (el.dataset.sticky === id && !el.hidden) return;   // 出したままなら作り直さない（入れている途中の数字を消さないため）
+  el.className = 'result warn'; el.dataset.sticky = id;
+  el.innerHTML = `<div class="t">行${r.line}　${esc(hit.product)}</div><div class="k">入数がはっきり読めません。ラベルの入数を見て入れてください（この行はあと ${rest}）</div>
+    <div class="row"><input id="q-num" type="number" inputmode="numeric" min="1" placeholder="入数" style="flex:1;min-width:0;font-size:20px;text-align:center"><button class="btn primary" id="q-add">この数で数える</button></div>
+    <div class="row"><button class="btn" id="q-rest">入数 ${rest} で数える</button><button class="btn" id="q-skip">やめる</button></div>`;
   el.hidden = false;
-  $('q-rest').onclick = () => { addScan({ order: r.order, line: r.line, qty: rest, t: Date.now(), manualQty: true }); lastKey = `${r.order}-${r.line}-?`; partial = 0; showResult({ ...r, qty: rest }, judgeAfter(r, rest)); updateCount(); };
-  $('q-skip').onclick = () => { delete el.dataset.sticky; el.hidden = true; partial = 0; };
+  const add = q => { addScan({ order: r.order, line: r.line, qty: q, t: Date.now(), manualQty: true }); lastKey = `${r.order}-${r.line}-?`; seenAt = Date.now(); partial = 0; partKey = null; $('guide').classList.add('hit'); showResult({ ...r, qty: q }, judgeAfter(r, q)); updateCount(); };
+  $('q-add').onclick = () => { const q = Math.floor(Number($('q-num').value)); if (q >= 1 && q <= 9999) add(q); else $('q-num').focus(); };
+  $('q-rest').onclick = () => add(rest);
+  $('q-skip').onclick = () => { delete el.dataset.sticky; el.hidden = true; partial = 0; partKey = null; };
 }
 function judgeAfter(r, q) { const hit = current().find(x => x.order === r.order && x.line === r.line); const got = tally()[`${r.order}-${r.line}`] || 0; return { ok: true, hit, got, over: got > hit.qty }; }
 
