@@ -247,7 +247,45 @@ const LabelOCR = (() => {
     // 数字の左右に、読まれなかった白い字が残っていたら使わない（「25」の2が欠けて「5」になるのを防ぐ）
     const ink = trimEdges(img), ds = r.each, x0 = Math.min(...ds.map(c => c.x0)), x1 = Math.max(...ds.map(c => c.x1)), y0 = Math.min(...ds.map(c => c.y0)), y1 = Math.max(...ds.map(c => c.y1)), H = y1 - y0 + 1;
     let n = 0; for (let y = y0; y <= y1; y++) for (let x = 0; x < w; x++) if (x < x0 - 3 || x > x1 + 3) n += ink.b[y * w + x];
-    return n > H * H * 0.6 * 0.05 ? null : r;
+    if (n > H * H * 0.6 * 0.05) return null;
+    // 行番号は黒い四角のまん中に印字される。片寄っていたら、桁を1つ読み落としている（「16」の1が消えて「6」など）
+    r.off = Math.abs((x0 + x1) / 2 - (w - 1) / 2) / w;
+    // 細い「1」は、線を消す処理で消えてしまうことがある（「12」が「2」になる）。
+    // 読んだ数字のすぐ横に、数字の高さの白い縦線（上下は黒い四角）が残っていたら、桁を読み落としているので使わない
+    { const K = Math.round(H * 0.6), a = Math.max(0, s - K), b = Math.min(bin.w, e + K), m = Math.max(2, Math.round(H * 0.25)), ya = Math.max(0, y0 - m), yb = Math.min(h - 1, y1 + m);
+      let run = 0, best = 0;
+      for (let x = a; x < b; x++) {
+        let ok = false;
+        if (x < s + x0 - 2 || x > s + x1 + 2) { let band = 0, out = 0, no = 0; for (let y = ya; y <= yb; y++) { const v = 1 - bin.b[y * bin.w + x]; if (y >= y0 && y <= y1) band += v; else { out += v; no++; } } ok = band / H > 0.6 && out / Math.max(1, no) < 0.25; }
+        run = ok ? run + 1 : 0; if (run > best) best = run;
+      }
+      r.lost = best / H > 0.1; }
+    // 形の似た数字（5と6、9と0、3と8など）は、穴の数と位置で確かめる
+    // 数字は縦長。高さと同じくらい横に広い形は、にじんで別の形になっている（にじんだ9が0に見えるなど）
+    r.shapeOk = ds.every(c => holesFit(c) && (c.x1 - c.x0 + 1) < (c.y1 - c.y0 + 1) * 0.95);
+    // 次点が形の似た数字なら、はっきり差がついたときだけ（それ以外は今までどおり）
+    r.clear = ds.every(c => c.mg >= (LOOKALIKE.has([c.d, c.rank[1][0]].sort().join('')) ? 0.05 : 0.03));
+    return r;
+  }
+  // 形の似た数字の組で、穴の数でも見分けられないもの（5と6・3と8のように穴で見分けられる組は holesFit で確かめる）
+  const LOOKALIKE = new Set(['35', '17', '13', '09', '06', '69', '49']);
+  // 数字の穴（まわりを囲まれたすき間）の数と位置が、その数字らしいか
+  function holesFit(c) {
+    const { w, h, b } = c.m, seen = new Uint8Array(w * h), hs = [];
+    const fill = (i0, rec) => { const q = [i0]; seen[i0] = 1; let n = 0, sy = 0, top = h, bot = 0, edge = false;
+      while (q.length) { const p = q.pop(), x = p % w, y = (p / w) | 0; n++; sy += y; if (y < top) top = y; if (y > bot) bot = y; if (x === 0 || y === 0 || x === w - 1 || y === h - 1) edge = true;
+        for (const nb of [p - 1, p + 1, p - w, p + w]) { if (nb < 0 || nb >= w * h || seen[nb] || b[nb]) continue; if ((nb === p - 1 && x === 0) || (nb === p + 1 && x === w - 1)) continue; seen[nb] = 1; q.push(nb); } }
+      if (rec && !edge && n >= w * h * 0.025) hs.push({ cy: sy / n / h, tall: (bot - top + 1) / h }); };
+    for (let i = 0; i < w * h; i++) if (!b[i] && !seen[i]) fill(i, true);
+    const k = hs.length, one = hs[0];
+    switch (c.d) {
+      case '0': return k === 1 && one.tall > 0.5;
+      case '6': return k === 1 && one.cy > 0.55 && one.tall < 0.6;
+      case '9': return k === 1 && one.cy < 0.45 && one.tall < 0.6;
+      case '8': return k === 2;
+      case '4': return k <= 1;
+      default: return k === 0;   // 1・2・3・5・7 には穴がない
+    }
   }
   // 黒＝1 の画像から、太い数字だけを形で読む（細い線は消す）
   function readInk(img, minH, rDiv = 60) {
@@ -280,7 +318,7 @@ const LabelOCR = (() => {
       const best = { d: ranked[0][0], sc: ranked[0][1] }, second = ranked[1][1];
       // 「1」は細いので、少しの太さの違いで点が下がる。はばが高さの半分もない数字は「1」だけなので、次点と差があれば確かとみなす
       if (best.d === '1' && cw < ch * 0.5 && best.sc >= 0.7 && best.sc - second >= 0.08) best.sc = Math.max(best.sc, 0.85);
-      digits += best.d; minScore = Math.min(minScore, best.sc); minMargin = Math.min(minMargin, best.sc - second); each.push({ d: best.d, sc: best.sc, mg: best.sc - second, x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1 });
+      digits += best.d; minScore = Math.min(minScore, best.sc); minMargin = Math.min(minMargin, best.sc - second); each.push({ d: best.d, sc: best.sc, mg: best.sc - second, x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, m: { w: cw, h: ch, b: sub }, rank: ranked });
     }
     return digits ? { digits, score: minScore, margin: minMargin, each } : null;
   }
@@ -385,7 +423,8 @@ const LabelOCR = (() => {
         rawOrder = await ocrDigits(binToCanvas(tb, x0, box[0]));
         const m = rawOrder.match(/\d{9}/); if (m) order = m[0];
       }
-      const ld = rawLine = readBoxDigits(tb, box); if (ld && ld.score >= 0.78 && ld.margin >= 0.02) { line = Number(ld.digits); lineScore = ld.score; }
+      // 行番号は、形がはっきりして（次点と差がある）、穴の形も合い、四角のまん中にあるときだけ決める
+      const ld = rawLine = readBoxDigits(tb, box); if (ld && ld.score >= 0.78 && ld.clear && ld.shapeOk && !ld.lost && ld.off < 0.07) { line = Number(ld.digits); lineScore = ld.score; }
     }
     const top = binToCanvas(tb);
     // 右下（入数）
