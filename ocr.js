@@ -476,7 +476,36 @@ const LabelOCR = (() => {
     }
   }
   // 黒＝1 の画像から、太い数字だけを形で読む（細い線は消す）
-  function readInk(img, minH, rDiv = 60) {
+  // 1つのかたまりを数字の見本と比べる。似ている順の [数字, 点] を返す
+  function rankDigit(c, w) {
+    const cw = c.x1 - c.x0 + 1, ch = c.y1 - c.y0 + 1, sub = new Uint8Array(cw * ch);
+    for (const p of c.pts) sub[((p / w | 0) - c.y0) * cw + (p % w - c.x0)] = 1;
+    const m = { w: cw, h: ch, b: sub }, n = normalize(m, { x0: 0, y0: 0, x1: cw - 1, y1: ch - 1 }), per = {};
+    for (const { d, t } of templates()) { let k = 0; for (let q = 0; q < 600; q++) k += n[q] === t[q] ? 1 : 0; per[d] = Math.max(per[d] || 0, k / 600); }
+    return { m, ranked: Object.entries(per).sort((x, y) => y[1] - x[1]) };
+  }
+  // 受注番号の数字：となりの数字とインクがくっついて1つのかたまりになっていたら（「00」など）、数字のはばで分ける。
+  // 数字は同じ間かくで並んでいて、間かくは高さの約0.73倍。切る場所は、分けた数字が見本に一番よく合う所
+  function splitWide(c, w) {
+    const cw = c.x1 - c.x0 + 1, ch = c.y1 - c.y0 + 1, n = Math.round((cw + ch * 0.05) / (ch * 0.73));
+    if (n < 2 || n > 4) return [];
+    const memo = {}, piece = (a, e) => {
+      const key = a + '_' + e; if (key in memo) return memo[key];
+      const q = { x0: w, y0: 1e9, x1: 0, y1: 0, pts: [], split: true };
+      for (const p of c.pts) { const x = p % w, y = (p / w) | 0; if (x - c.x0 < a || x - c.x0 >= e) continue; q.pts.push(p); if (x < q.x0) q.x0 = x; if (x > q.x1) q.x1 = x; if (y < q.y0) q.y0 = y; if (y > q.y1) q.y1 = y; }
+      q.s = q.pts.length && q.y1 - q.y0 > ch * 0.8 ? rankDigit(q, w).ranked[0][1] : 0;
+      return memo[key] = q;
+    };
+    let best = null;
+    const go = (k, a, list, sum) => {
+      if (k === n) { const q = piece(a, cw), t = sum + q.s; if (!best || t > best.t) best = { t, list: [...list, q] }; return; }
+      for (let o = -3; o <= 3; o++) { const e = Math.round(cw * k / n + o * ch * 0.05); if (e <= a) continue; const q = piece(a, e); go(k + 1, e, [...list, q], sum + q.s); }
+    };
+    go(1, 0, [], 0);
+    return best ? best.list.filter(q => q.s) : [];
+  }
+  const readOrder = img => readInk(img, 0.3, 120, true);
+  function readInk(img, minH, rDiv = 60, split = false) {
     const { w, h } = img;
     const op = opening(img, Math.max(1, Math.round(h / rDiv)));
     const seen = new Uint8Array(w * h), comps = [];
@@ -492,21 +521,17 @@ const LabelOCR = (() => {
           if (op.b[nb]) { seen[nb] = 1; q.push(nb); }
         }
       }
-      if (x0 > 0 && y0 > 0 && x1 < w - 1 && y1 < h - 1 && (y1 - y0) > h * minH && (x1 - x0) < w * 0.8 && (x1 - x0) < (y1 - y0) * 1.1) comps.push({ x0, y0, x1, y1, pts });
+      if (x0 > 0 && y0 > 0 && x1 < w - 1 && y1 < h - 1 && (y1 - y0) > h * minH && (x1 - x0) < w * 0.8) { const c = { x0, y0, x1, y1, pts }; if ((x1 - x0) < (y1 - y0) * 1.1) comps.push(c); else if (split) comps.push(...splitWide(c, w)); }
     }
     comps.sort((a, b) => a.x0 - b.x0);
-    const T = templates(); let digits = '', minScore = 1, minMargin = 1; const each = [];
+    let digits = '', minScore = 1, minMargin = 1; const each = [];
     for (const c of comps) {
-      const cw = c.x1 - c.x0 + 1, ch = c.y1 - c.y0 + 1, sub = new Uint8Array(cw * ch);
-      for (const p of c.pts) sub[((p / w | 0) - c.y0) * cw + (p % w - c.x0)] = 1;
-      const n = normalize({ w: cw, h: ch, b: sub }, { x0: 0, y0: 0, x1: cw - 1, y1: ch - 1 });
-      const per = {};
-      for (const { d, t } of T) { let m = 0; for (let k = 0; k < 600; k++) m += n[k] === t[k] ? 1 : 0; per[d] = Math.max(per[d] || 0, m / 600); }
-      const ranked = Object.entries(per).sort((x, y) => y[1] - x[1]);
+      const { m, ranked } = rankDigit(c, w), cw = m.w, ch = m.h;
       const best = { d: ranked[0][0], sc: ranked[0][1] }, second = ranked[1][1];
       // 「1」は細いので、少しの太さの違いで点が下がる。はばが高さの半分もない数字は「1」だけなので、次点と差があれば確かとみなす
       if (best.d === '1' && cw < ch * 0.5 && best.sc >= 0.7 && best.sc - second >= 0.08) best.sc = Math.max(best.sc, 0.85);
-      digits += best.d; minScore = Math.min(minScore, best.sc); minMargin = Math.min(minMargin, best.sc - second); each.push({ d: best.d, sc: best.sc, mg: best.sc - second, x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, m: { w: cw, h: ch, b: sub }, rank: ranked });
+      if (c.split && (best.sc < 0.72 || best.sc - second < 0.015)) continue; // 分けた数字は、はっきりしなければ使わない
+      digits += best.d; minScore = Math.min(minScore, best.sc); minMargin = Math.min(minMargin, best.sc - second); each.push({ d: best.d, sc: best.sc, mg: best.sc - second, x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, m, rank: ranked });
     }
     return digits ? { digits, score: minScore, margin: minMargin, each } : null;
   }
@@ -683,7 +708,7 @@ const LabelOCR = (() => {
     const soft = softOf(T.c.g, T.c.w, T.c.h);
     if (opts.maxSoft && soft > opts.maxSoft) return { blur: true, soft, quad: true };
     const { tb, box, left } = T; let order = null, line = null, lineScore = 0, qty = null, rawOrder = '', shapeOrder = '';
-    const os = readInk(sliceCols(tb, left, box[0]), 0.3, 120); if (os) shapeOrder = os.digits;
+    const os = readOrder(sliceCols(tb, left, box[0])); if (os) shapeOrder = os.digits;
     if (!(opts.known && opts.known.has(shapeOrder)) || (opts.twins && opts.twins.has(shapeOrder))) {
       rawOrder = await ocrDigits(binToCanvas(tb, left, box[0]));
       const m = rawOrder.match(/\d{9}/); if (m) order = m[0];
@@ -726,7 +751,7 @@ const LabelOCR = (() => {
     if (box) {
       const x0 = firstPaperCol(tb, box[0]);
       // まず数字の形で読む。データにある受注番号と一致すれば、重い文字読み取りは省く
-      const os = readInk(sliceCols(tb, x0, box[0]), 0.3, 120);
+      const os = readOrder(sliceCols(tb, x0, box[0]));
       if (os) shapeOrder = os.digits;
       // 似た番号（1桁違い）がデータにあるときは、形が一致しても文字読み取りでも確かめる
       if (!(opts.known && opts.known.has(shapeOrder)) || (opts.twins && opts.twins.has(shapeOrder))) {

@@ -198,7 +198,7 @@ async function restartCamera() {
 document.addEventListener('visibilitychange', () => { if (!document.hidden && running) { const v = $('video'); v.play().catch(() => {}); } });
 // 読んだ数字の並びに、データにある受注番号が含まれていればそれを使う（罫線が数字に読まれても大丈夫なように）
 // 数字の形での読み（shapeOrder）と文字読み取り（orderDigits）が、別々の受注番号を指したら決めない。
-// 1桁違いの受注番号がデータにある（＝似た番号がある）ときは、2つの読み方がそろったときだけ決める。
+// 1桁違いの受注番号がデータにある（＝似た番号がある）ときは、2つの読み方が同じ番号を指したときだけ決める。
 function resolveOrder(r) {
   const K = knownOrders();
   const kOf = x => !x ? null : K.includes(x) ? x : (K.find(o => x.includes(o)) || null);
@@ -206,7 +206,9 @@ function resolveOrder(r) {
   if (a && b && a !== b) { r.order = null; r.orderHow = 'conflict'; r.twinOf = `${a}か${b}`; return r; }
   const exact = a || b;
   if (exact) {
-    if (twinSet().has(exact) && !(a === exact && b === exact)) { r.order = null; r.orderHow = 'twin'; r.twinOf = exact; return r; }
+    // 片方の読み方が1桁だけ読み違えていても、その形がほかのどの受注番号からも2桁以上ちがえば、同じ番号を指しているとみなす
+    const same = x => !!x && x.length === exact.length && diff(x, exact) <= 1 && K.every(o => o === exact || diff(x, o) >= 2);
+    if (twinSet().has(exact) && !((a === exact || same(r.shapeOrder)) && (b === exact || same(r.orderDigits)))) { r.order = null; r.orderHow = 'twin'; r.twinOf = exact; return r; }
     r.order = exact; r.orderHow = 'exact'; return r;
   }
   // 1〜2桁の読み違いなら、データにある受注番号のうち一番近いもの（ほかと紛れないときだけ）
@@ -222,6 +224,7 @@ function resolveOrder(r) {
   else r.order = null;
   return r;
 }
+function diff(a, b) { if (a.length !== b.length) return 99; let d = 0; for (let i = 0; i < a.length; i++) d += a[i] !== b[i]; return d; }
 function lev(a, b) {
   const m = a.length, n = b.length, dp = Array.from({ length: m + 1 }, (_, i) => [i, ...Array(n).fill(0)]);
   for (let j = 1; j <= n; j++) dp[0][j] = j;
@@ -250,7 +253,7 @@ function handle(r) {
   const guide = $('guide'), now = Date.now();
   if (!r.order || !r.line) {
     unread(r.quad);
-    if (!$('result').dataset.sticky) setHint(r.order ? (r.quad ? `受注番号 ${r.order} … 行番号を読んでいます` : 'ラベル全体を枠の中に入れてください') : r.twinOf ? `似た受注番号があるので確かめています…（${r.twinOf}）` : r.quad ? 'ラベルを読んでいます…' : HINT);
+    if (!$('result').dataset.sticky) setHint(r.order ? (r.quad ? `受注番号 ${r.order} … 行番号を読んでいます` : 'ラベル全体を枠の中に入れてください') : r.twinOf ? `受注番号を確かめています…（${r.twinOf}）` : r.quad ? 'ラベルを読んでいます…' : HINT);
     return;
   }
   emptyCount = 0; goneAt = 0;
