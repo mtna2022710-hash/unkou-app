@@ -458,7 +458,7 @@ const S = {
     {from:'d2', t:'11/25 07:15', text:'了解しました'},
     {from:'d1', t:'11/25 07:18', text:'了解です。北側から入ります'},
     {from:'d3', t:'11/25 09:22', text:'八尾鋼板さん完了しました。次向かいます'},
-    {from:'admin', t:'11/25 10:05', text:'明日の吹田と東大阪の2軒、まだ担当が決まってないので午後に割り振ります。'},
+    {from:'admin', t:'11/25 10:05', text:'明日の吹田と東大阪の2件、まだ担当が決まってないので午後に割り振ります。'},
   ],
 };
 const seeds = [
@@ -623,8 +623,8 @@ function groupStops(items){
       kg:s.items.reduce((a,b)=>a+Number(b.kg||0),0), done:s.items.every(i=>i.status==='完了'), doneAt:times.at(-1) || ''};
   });
 }
-// 1軒＝同じ日・同じ担当・同じ会社（株式会社〇〇）・同じ住所。担当者名や「〇〇様」が違っても1軒。
-// 会社名が同じでも住所が違う店舗（〇〇店・〇〇倉庫が別の場所）は別の1軒。
+// 1件＝同じ日・同じ担当・同じ会社（株式会社〇〇）・同じ住所。担当者名や「〇〇様」が違っても1件。
+// 会社名が同じでも住所が違う店舗（〇〇店・〇〇倉庫が別の場所）は別の1件。
 const CORP = /株式会社|\(株\)|有限会社|\(有\)|合同会社/;
 function companyOf(name){
   const t = String(name || '').normalize('NFKC').trim().split(/\s+/);
@@ -691,7 +691,7 @@ function dHome(){
   <div class="card stack">
     <div class="row between"><span class="k">${fmtDate(TODAY)}　車両 ${esc(me.vehicle||'未登録')}</span></div>
     <div class="row between" style="align-items:flex-end">
-      <div><div style="font-size:17px;font-weight:700">今日の配達</div><div class="big">${p.done}<span style="font-size:18px;color:var(--muted)"> / ${p.total}軒</span></div></div>
+      <div><div style="font-size:17px;font-weight:700">今日の配達</div><div class="big">${p.done}<span style="font-size:18px;color:var(--muted)"> / ${p.total}件</span></div></div>
       <div style="text-align:right"><div class="k">残りの重さ</div><div style="font-size:22px;font-weight:700">${kg(p.kgLeft)}<small style="font-size:13px;color:var(--muted)"> kg</small></div></div>
     </div>
     <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="${p.total}" aria-valuenow="${p.done}"><i style="width:${p.total? p.done/p.total*100 : 0}%"></i></div>
@@ -766,7 +766,7 @@ function dStops(){
       <button class="chip" aria-pressed="${!isYTab}" data-act="dkind" data-k="deliver">納品 ${deliver.length}</button>
       <button class="chip" aria-pressed="${isYTab}" data-act="dkind" data-k="yoizumi">宵積 ${yTmr.length}</button>
     </div>
-    <span class="k">${list.length}軒・${kg(list.reduce((a,s)=>a+s.kg,0))}kg</span>
+    <span class="k">${list.length}件・${kg(list.reduce((a,s)=>a+s.kg,0))}kg</span>
   </div>
   ${cxDriver()}
   ${list.length ? list.map((s,i) => `
@@ -1380,7 +1380,7 @@ const yoiPage = () => S.a.page === 'yoi';
 const boardDate = (y = yoiPage()) => y ? (S.a.ydate || TODAY) : S.a.date;
 const onBoard = (x, date, y = yoiPage()) => y ? isYoi(x) : date <= TODAY || !isYoi(x);
 const boardStops = (date, y = yoiPage()) => y ? yoiStops(date) : stopsOf(date).filter(s => onBoard(s, date, y));
-// 宵積の積み込みの照合：全部の行がそろった軒数を出す
+// 宵積の積み込みの照合：全部の行がそろった件数を出す
 const loadedRows = s => { if (!s.driver || s.date !== TODAY) return 0; const t = tallyOf('yoizumi', s.driver); return s.items.filter(r => ['done','over'].includes(LabelCheck.stateOf(r, t))).length; };
 function datePick(date){
   const days = pastDays(yoiPage()), op = (x, t) => `<option value="${x}" ${x === date ? 'selected' : ''}>${t}${fmtDate(x)}</option>`;
@@ -1395,23 +1395,23 @@ function aBoard(){
   return `
   <div class="row between" style="flex-wrap:wrap;gap:10px"><div class="row" style="gap:12px;flex-wrap:wrap"><h2>${yoi ? '宵積み状況' : '配送状況'}</h2><button class="btn primary" style="min-height:38px;padding:6px 14px" data-act="apage" data-page="add" ${yoi ? 'data-yoi="1"' : ''}>＋ ${yoi ? '宵積追加' : '納品追加'}</button></div>
     ${datePick(date)}</div>
-  ${yoi ? `<div class="k">${fmtDate(date)} に積む宵積（${tonight ? '次の配送日に届ける分' : `${fmtDate(dueOf({kind:'宵積', date}))} に届ける分`}）</div>` : yn ? `<div class="k">宵積 ${yn}軒は <button class="mini-link" style="font-size:inherit" data-act="apage" data-page="yoi">宵積み状況</button> にあります</div>` : ''}
+  ${yoi ? `<div class="k">${fmtDate(date)} に積む宵積（${tonight ? '次の配送日に届ける分' : `${fmtDate(dueOf({kind:'宵積', date}))} に届ける分`}）</div>` : yn ? `<div class="k">宵積 ${yn}件は <button class="mini-link" style="font-size:inherit" data-act="apage" data-page="yoi">宵積み状況</button> にあります</div>` : ''}
   <div class="dcards">
-    ${S.drivers.map(d => { const mine = all.filter(s => s.driver === d.id), left = mine.filter(s => tonight ? loadedRows(s) < s.items.length : !s.done), p = {total:mine.length, done:mine.length - left.length, kg:left.reduce((a,s) => a + s.kg, 0)}, lic =   /* これから積む宵積は、照合が済んだ軒数と、まだの分の重さ */ isShipper() ? null : licenseState(d);   /* 免許の期限は社内の話なので、荷主様には出さない */ return `
+    ${S.drivers.map(d => { const mine = all.filter(s => s.driver === d.id), left = mine.filter(s => tonight ? loadedRows(s) < s.items.length : !s.done), p = {total:mine.length, done:mine.length - left.length, kg:left.reduce((a,s) => a + s.kg, 0)}, lic =   /* これから積む宵積は、照合が済んだ件数と、まだの分の重さ */ isShipper() ? null : licenseState(d);   /* 免許の期限は社内の話なので、荷主様には出さない */ return `
       <div class="dcard" role="button" tabindex="0" style="${S.a.driver===d.id?'border-color:var(--accent)':''}" data-act="afilter" data-id="${d.id}">
         <div class="row between"><b>${esc(d.name)}</b><span class="k">車両 ${esc(d.vehicle||'未登録')}</span></div>
         ${d.tel ? `<a class="dtel" href="tel:${esc(d.tel.replace(/[^\d+]/g,''))}" aria-label="${esc(d.name)}さんに電話する ${esc(d.tel)}">${I.phone}${esc(d.tel)}</a>` : `<span class="dtel none">${I.phone}電話番号 未登録</span>`}
-        <div class="row between"><span style="font-size:22px;font-weight:700">${p.done}<span class="k"> / ${p.total}軒</span></span><span class="k">残り ${kg(p.kg)}kg</span></div>
+        <div class="row between"><span style="font-size:22px;font-weight:700">${p.done}<span class="k"> / ${p.total}件</span></span><span class="k">残り ${kg(p.kg)}kg</span></div>
         <div class="bar"><i style="width:${p.total?p.done/p.total*100:0}%"></i></div>
         ${lic==='expired'?`<span class="pill p-bad">免許期限切れ ${esc(d.license.replace(/-/g,'/'))}</span>`:lic==='soon'?`<span class="pill p-warn">免許期限まもなく</span>`:''}
         ${maintDue(d.vehicle).length ? `<span class="pill p-bad" style="align-self:flex-start">整備の期限 ${maintDue(d.vehicle).map(x => x.name).join('・')}</span>` : ''}
       </div>`; }).join('')}
     <button class="dcard" style="text-align:left;${S.a.driver==='none'?'border-color:var(--accent)':''}" data-act="afilter" data-id="none">
-      <b>未割り当て</b><span style="font-size:22px;font-weight:700;color:${unassigned?'var(--bad)':'var(--ok)'}">${unassigned}<span class="k"> 軒</span></span>
+      <b>未割り当て</b><span style="font-size:22px;font-weight:700;color:${unassigned?'var(--bad)':'var(--ok)'}">${unassigned}<span class="k"> 件</span></span>
       <span class="k">${unassigned? (past || isShipper() ? '担当が決まっていません' : 'ドライバーを選んでください') : 'すべて割り当て済み'}</span>
     </button>
   </div>
-  <div class="row between" style="flex-wrap:wrap"><span class="k">${S.a.driver==='all'?'全員':S.a.driver==='none'?'未割り当て':esc(drv(S.a.driver).name)}の届け先 ${shown.length}軒</span>${S.a.driver!=='all'?`<button class="chip" data-act="afilter" data-id="all">全員を表示</button>`:''}</div>
+  <div class="row between" style="flex-wrap:wrap"><span class="k">${S.a.driver==='all'?'全員':S.a.driver==='none'?'未割り当て':esc(drv(S.a.driver).name)}の届け先 ${shown.length}件</span>${S.a.driver!=='all'?`<button class="chip" data-act="afilter" data-id="all">全員を表示</button>`:''}</div>
   <div class="tblwrap"><table class="board">
     <thead><tr><th>状態</th><th>送り先</th><th>住所</th><th>区分</th><th class="num">品目</th><th class="num">重量</th><th>ドライバー</th></tr></thead>
     <tbody>${shown.map(s=>{ const op = S.a.open?.has(s.key); return `<tr class="brow ${op?'bopened':''}" data-act="bopen" data-key="${esc(s.key)}">
