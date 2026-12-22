@@ -2,6 +2,8 @@
    ラベルの配置（ラベルの外枠を 0〜1 とした位置）
      上段の左：受注番号「123456789 −」と、その右の黒四角に行番号
      右下　　：入数の数字
+   読み方：まず印刷の罫線ぜんぶを型（FORM）に重ねて欄の場所を決める（findForm → readByForm）。
+     型が合わないコマだけ、紙の端を手がかりにする前からの読み方（readByPaper）を使う
 */
 const LabelOCR = (() => {
   let worker = null, ready = null;
@@ -184,6 +186,192 @@ const LabelOCR = (() => {
     ctx.imageSmoothingQuality = 'high';
     ctx.setTransform(d / det, -b / det, -cc / det, a / det, (cc * O[1] - d * O[0]) / det, (b * O[0] - a * O[1]) / det);
     ctx.drawImage(src, 0, 0); ctx.setTransform(1, 0, 0, 1, 0, 0); return c;
+  }
+
+  /* ---------- 型合わせ ----------
+     ラベルは1種類だけで、印刷された罫線の並びはいつも同じ。紙のどこに印字されていても読めるよう、
+     紙の端ではなく、罫線ぜんぶを型（下の FORM）に重ねて、欄の場所を決める。
+     u＝横（印刷の枠の左端0〜右端1）、v＝縦（上端0〜下端1） */
+  const FORM = {
+    // 横線：[v, 左端u, 右端u]
+    rows: [[0.0885, 0.02, 0.98], [0.27, 0.02, 0.98], [0.375, 0.02, 0.98], [0.479, 0.02, 0.56], [0.824, 0.02, 0.98], [1, 0.02, 0.98]],
+    // 縦線：[u, 上端v, 下端v]
+    cols: [[0.134, 0.11, 0.98], [0.575, 0.39, 0.81], [0.775, 0.84, 0.98], [0.8646, 0.84, 0.98]],
+    // 右端の縦線：印刷機によって、少し内側に引かれているものがある
+    right: [1, 0.969],
+    box: [0.2915, 0.368], ratio: 1.526,
+  };
+  const quadOf = p => ({ p });
+  // 罫線の位置（型の点 u,v → 写真の点 x,y、向き nx,ny の方向だけ合えばよい）から、枠の四隅を求める
+  function solveCorners(p0, obs) {
+    let p = p0.map(c => c.slice());
+    for (let it = 0; it < 4; it++) {
+      const M = mapper(quadOf(p)), base = obs.map(o => M(o.u, o.v)), e = 0.5, J = [];
+      for (let k = 0; k < 8; k++) { const q = p.map(c => c.slice()); q[k >> 1][k & 1] += e; const Q = mapper(quadOf(q)); J.push(obs.map((o, i) => { const r = Q(o.u, o.v); return ((r[0] - base[i][0]) * o.nx + (r[1] - base[i][1]) * o.ny) / e; })); }
+      const res = obs.map((o, i) => (o.x - base[i][0]) * o.nx + (o.y - base[i][1]) * o.ny);
+      const A = [];
+      for (let a = 0; a < 8; a++) { const row = []; for (let b = 0; b < 8; b++) { let s = a === b ? 0.02 : 0; for (let i = 0; i < obs.length; i++) s += J[a][i] * J[b][i] * obs[i].w; row.push(s); } let s = 0; for (let i = 0; i < obs.length; i++) s += J[a][i] * res[i] * obs[i].w; row.push(s); A.push(row); }
+      for (let c = 0; c < 8; c++) { let m = c; for (let r = c + 1; r < 8; r++) if (Math.abs(A[r][c]) > Math.abs(A[m][c])) m = r; [A[c], A[m]] = [A[m], A[c]]; if (Math.abs(A[c][c]) < 1e-9) return null;
+        for (let r = 0; r < 8; r++) if (r !== c) { const f = A[r][c] / A[c][c]; for (let k = c; k < 9; k++) A[r][k] -= f * A[c][k]; } }
+      let mv = 0; for (let k = 0; k < 8; k++) { const d = A[k][8] / A[k][k]; p[k >> 1][k & 1] += d; mv = Math.max(mv, Math.abs(d)); }
+      if (!isFinite(mv)) return null; if (mv < 0.1) break;
+    }
+    return p;
+  }
+  // 型合わせ用に、少し縮めた白黒の写真
+  function smallGray(src) {
+    const s = Math.min(1, 900 / Math.max(src.width, src.height)), c = mk(src.width * s, src.height * s), x = c.getContext('2d', { willReadFrequently: true });
+    x.imageSmoothingQuality = 'high'; x.drawImage(src, 0, 0, c.width, c.height);
+    return { g: grayOf(c), w: c.width, h: c.height, s: c.width / src.width };
+  }
+  const px = (im, x, y) => { const { g, w, h } = im; if (x < 0 || y < 0 || x > w - 1.01 || y > h - 1.01) return -1; const a = x | 0, b = y | 0, fx = x - a, fy = y - b, i = b * w + a; return (g[i] * (1 - fx) + g[i + 1] * fx) * (1 - fy) + (g[i + w] * (1 - fx) + g[i + w + 1] * fx) * fy; };
+  // 横の罫線を写真全体から探し、並び方が型と合うものを選んで、枠の四隅の見当をつける（紙の端が見えていなくてもよい）
+  function guessByRules(im) {
+    const { w, h } = im, N = 40, xs = [], runs = [], cx = w / 2, maxT = Math.max(4, h * 0.03);
+    for (let k = 0; k < N; k++) {
+      const x = Math.round(w * (0.06 + 0.88 * (k + 0.5) / N)), col = []; xs.push(x);
+      const at = y => im.g[y * w + x], d = Math.max(3, Math.round(h * 0.008));
+      let s = -1;
+      for (let y = d; y < h - d; y++) {
+        const v = at(y), dk = Math.max(at(y - d), at(y - (d >> 1))) - v > 22 || (s >= 0 && v < at(s - d) - 22);
+        if (dk && s < 0) s = y;
+        if (s >= 0 && !dk) { if (y - s <= maxT && at(Math.min(h - 1, y + 1)) - v >= -8) { let best = s; for (let i = s; i < y; i++) if (at(i) < at(best)) best = i; let a = best, b = best; const th = at(best) + 14; while (a > s && at(a - 1) < th) a--; while (b < y - 1 && at(b + 1) < th) b++; col.push((a + b) / 2); } s = -1; }
+      }
+      runs.push(col);
+    }
+    // 離れた2本の縦の並びの点を結んで、同じ直線に点がたくさんのるものを集める
+    const SA = 0.015, SB = 2.5, votes = new Map();
+    for (let i = 0; i < N; i++) for (const gap of [6, 11]) { const j = i + gap; if (j >= N) continue; const dx = xs[j] - xs[i];
+      for (const p of runs[i]) for (const q of runs[j]) { const a = (q - p) / dx; if (Math.abs(a) > 0.42) continue; const b = p + a * (cx - xs[i]), key = Math.round(a / SA) * 10000 + Math.round(b / SB) + 5000; votes.set(key, (votes.get(key) || 0) + 1); } }
+    const top = [...votes.entries()].filter(v => v[1] >= 4).sort((a, b) => b[1] - a[1]).slice(0, 160), lines = [];
+    for (const [key] of top) {
+      const ia = Math.round((key - 5000) / 10000); let a = ia * SA, b = (key - 5000 - ia * 10000) * SB, n = 0;
+      for (let it = 0; it < 3; it++) { let sx = 0, sy = 0, sxx = 0, sxy = 0; n = 0; const tol = it ? 2 : 3.5;
+        for (let k = 0; k < N; k++) { let bst = null; const e = a * (xs[k] - cx) + b; for (const y of runs[k]) if (Math.abs(y - e) < tol && (bst === null || Math.abs(y - e) < Math.abs(bst - e))) bst = y; if (bst !== null) { const x = xs[k] - cx; sx += x; sy += bst; sxx += x * x; sxy += x * bst; n++; } }
+        const den = n * sxx - sx * sx; if (n < 8 || !den) { n = 0; break; } a = (n * sxy - sx * sy) / den; b = (sy - a * sx) / n; }
+      if (n < 10 || lines.some(l => Math.abs(l.b - b) < 4 && Math.abs(l.a - a) < 0.05)) continue;
+      lines.push({ a, b, n });
+    }
+    lines.sort((x, y) => y.n - x.n); lines.length = Math.min(lines.length, 16); lines.sort((x, y) => x.b - y.b);
+    if (lines.length < 4) return [];
+    // 3本を型の3本とみなし、残りの線も型どおりの所にあるかで選ぶ。遠近があるので、間隔は b=(p·v+q)/(r·v+1) で合わせる
+    const T = FORM.rows.map(r => r[0]), W = [1, 1, 1, 0.6, 1, 1], hyp = [];
+    for (let i = 0; i < lines.length; i++) for (let j = i + 1; j < lines.length; j++) for (let k = j + 1; k < lines.length; k++) {
+      const [A, B, C] = [lines[i], lines[j], lines[k]]; if (C.b - A.b < h * 0.3) continue;
+      const sl = (C.a - A.a) / (C.b - A.b); if (Math.abs(A.a + sl * (B.b - A.b) - B.a) > 0.03) continue;
+      for (let l = 0; l < 4; l++) for (let m = l + 1; m < 5; m++) for (let n = m + 1; n < 6; n++) {
+        if (T[n] - T[l] < 0.5) continue;
+        // p v + q - b r v = b の3元連立
+        const v1 = T[l], v2 = T[m], v3 = T[n], b1 = A.b, b2 = B.b, b3 = C.b;
+        const d21 = b2 - b1, d31 = b3 - b1, c21 = b2 * v2 - b1 * v1, c31 = b3 * v3 - b1 * v1, D = (v2 - v1) * -c31 + (v3 - v1) * c21; if (Math.abs(D) < 1e-9) continue;
+        const pp = (d21 * -c31 + d31 * c21) / D, rr = ((v2 - v1) * d31 - (v3 - v1) * d21) / D, qq = b1 + b1 * rr * v1 - pp * v1;
+        if (Math.abs(rr) > 0.7) continue; const f = v => (pp * v + qq) / (rr * v + 1), H = f(1) - f(0); if (H < h * 0.35 || H > h * 1.05 || f(0) < -h * 0.1 || f(1) > h * 1.1) continue;
+        let sc = 0; const got = [];
+        for (let t = 0; t < 6; t++) { const e = f(T[t]), ea = A.a + sl * (e - A.b); let g = null; for (const L of lines) if (Math.abs(L.b - e) < H * 0.012 + 1 && Math.abs(L.a - ea) < 0.035 && (!g || L.n > g.n)) g = L; if (g) { sc += W[t] * Math.min(1, g.n / 22) - Math.abs(g.b - e) / H * 5; got.push([T[t], g]); } }
+        sc -= Math.abs(rr) * 0.5; if (got.length >= 4) hyp.push({ sc, f, got, a: e => A.a + sl * (e - A.b) });
+      }
+    }
+    hyp.sort((x, y) => y.sc - x.sc);
+    const out = [];
+    for (const H of hyp) {
+      if (out.length >= 4) break; if (out.some(o => Math.abs(o.t - H.f(0)) < h * 0.03 && Math.abs(o.b - H.f(1)) < h * 0.03)) continue;
+      // 罫線の左右の端から、枠の左右を決める
+      const L = [], R = [];
+      for (const [v, g] of H.got) { if (v === 0.479) continue;
+        const on = x => { const y = g.a * (x - cx) + g.b, r = 2; let lo = 255; for (let i = -r; i <= r; i++) { const z = px(im, x, y + i); if (z >= 0 && z < lo) lo = z; } const d = Math.max(5, h * 0.018); return Math.max(px(im, x, y - d), px(im, x, y + d)) - lo > 22; };
+        let run = null, bst = null; const gap = w * 0.035; for (let x = 2; x < w - 2; x += 2) if (on(x)) { if (run && x - run[1] <= gap) run[1] = x; else run = [x, x]; if (!bst || run[1] - run[0] > bst[1] - bst[0]) bst = run; }
+        if (bst) { L.push([g.a * (bst[0] - cx) + g.b, bst[0]]); R.push([g.a * (bst[1] - cx) + g.b, bst[1]]); }
+      }
+      const side = P => { let best = null; for (let i = 0; i < P.length; i++) for (let j = 0; j < P.length; j++) { if (P[j][0] - P[i][0] < h * 0.12) continue; const c = (P[j][1] - P[i][1]) / (P[j][0] - P[i][0]); if (Math.abs(c) > 0.6) continue; let s = 0; for (const q of P) { const e = Math.abs(P[i][1] + c * (q[0] - P[i][0]) - q[1]); s += Math.max(0, 1 - e / (w * 0.02)); } s += (P[j][0] - P[i][0]) / h * 0.5; if (!best || s > best.s) best = { s, c, d: P[i][1] - c * P[i][0] }; } return best; };
+      const l = side(L), r = side(R); if (!l || !r) continue;
+      const X = (v, s) => { const b = H.f(v), a = H.a(b), y = (b + a * (s.d - cx)) / (1 - a * s.c); return [s.c * y + s.d, y]; };
+      const q = [X(0, l), X(0, r), X(1, r), X(1, l)], wd = (Math.hypot(q[1][0] - q[0][0], q[1][1] - q[0][1]) + Math.hypot(q[2][0] - q[3][0], q[2][1] - q[3][1])) / 2, ht = (Math.hypot(q[3][0] - q[0][0], q[3][1] - q[0][1]) + Math.hypot(q[2][0] - q[1][0], q[2][1] - q[1][1])) / 2;
+      if (wd / ht < 0.9 || wd / ht > 3) continue;
+      out.push({ p: q, t: H.f(0), b: H.f(1), sc: H.sc });
+    }
+    return out.map(o => o.p);
+  }
+  // 紙の四隅から、枠の四隅の見当をつける（紙の中での印字のだいたいの場所）
+  function guessByPaper(paper) { const M = mapper(quadOf(paper)); return [M(0.058, 0.02), M(0.943, 0.02), M(0.943, 0.96), M(0.058, 0.96)]; }
+  // 型の点(u,v)にあたる罫線が、見当 M の中の (pu,pv) に見つかった、という記録
+  function ruleAt(M, u, v, pu, pv, hor) { const q = M(pu, pv), r = hor ? M(pu, pv + 0.01) : M(pu + 0.01, pv), L = Math.hypot(r[0] - q[0], r[1] - q[1]); return { u, v, x: q[0], y: q[1], nx: (r[0] - q[0]) / L, ny: (r[1] - q[1]) / L, w: 1 }; }
+  // 枠の四隅の見当から始めて、罫線の並びを型に重ねる。返り値 p＝印刷の枠の四隅（縮めた写真の位置）、fit＝罫線が型にのった割合
+  function fitForm(im, p0) {
+    const M = mapper(quadOf(p0)), U = u => u, V = v => v;
+    // 1) 帯ごとに、線の並び（間隔の比）がいちばん合う位置と大きさを探す
+    const comb = (across, a0, a1, lines) => {
+      const n = 300, lo = -0.16, st = 1.36 / n, d = Math.round((across ? 0.009 : 0.013) / st), I = new Float32Array(n), R = new Float32Array(n), K = 14;
+      for (let j = 0; j < K; j++) { const a = a0 + (a1 - a0) * (j + 0.5) / K;
+        for (let i = 0; i < n; i++) { const b = lo + i * st, q = across ? M(b, a) : M(a, b); I[i] = px(im, q[0], q[1]); }
+        for (let i = d; i < n - d; i++) { if (I[i] < 0 || I[i - d] < 0 || I[i + d] < 0) continue; const r = Math.min(I[i - d], I[i + d]) - I[i]; if (r > 0) R[i] += Math.min(r, 60); } }
+      let best = null;
+      for (let s = 0.84; s <= 1.18; s += 0.01) for (let o = -0.12; o <= 0.13; o += 0.004) {
+        let t = 0; for (const l of lines) { const i = Math.round((o + s * l - lo) / st); t += i > 0 && i < n - 1 ? Math.max(R[i], R[i - 1], R[i + 1]) : 0; }
+        t -= (Math.abs(s - 1) * 1.5 + Math.abs(o)) * K * 60 * 0.4;
+        if (!best || t > best.t) best = { t, o, s };
+      }
+      return best;
+    };
+    const obs = [], add = (...a) => obs.push(ruleAt(M, ...a));
+    for (const [a, b] of [[0.16, 0.28], [0.4, 0.55], [0.6, 0.75], [0.88, 0.97]]) {
+      const ls = FORM.rows.filter(r => r[2] > b).map(r => r[0]), c = comb(false, U(a), U(b), ls); for (const l of ls) add((a + b) / 2, l, U((a + b) / 2), c.o + c.s * l, true);
+    }
+    const vs = [];
+    for (const right of FORM.right) {
+      const o = []; let t = 0;
+      for (const [a, b] of [[0.4, 0.58], [0.62, 0.8], [0.85, 0.93]]) {
+        const ls = [...FORM.cols.filter(r => r[1] < a && r[2] > b).map(r => r[0]), right], c = comb(true, V(a), V(b), ls); t += c.t; for (const l of ls) o.push([l, (a + b) / 2, c.o + c.s * l, V((a + b) / 2), false]);
+      }
+      vs.push({ t, o, right });
+    }
+    // 右端の縦線は2通りあるので、合いそうな方から試し、よくのった方を使う
+    vs.sort((a, b) => b.t - a.t); const A = refine(im, M, obs, vs[0]); if (A && A.fit > 0.93) return A;
+    const B = refine(im, M, obs, vs[1]); return B && (!A || B.fit > A.fit) ? B : A;
+  }
+  function refine(im, M, rows, V) {
+    const obs = rows.slice(), right = V.right; for (const o of V.o) obs.push(ruleAt(M, ...o));
+    let p = solveCorners([M(0, 0), M(1, 0), M(1, 1), M(0, 1)], obs); if (!p) return null;
+    // 2) 罫線の上に点を並べ、近くの黒い線の中心へ少しずつ寄せていく
+    let fit = 0;
+    for (const rad of [0.03, 0.018, 0.011, 0.007]) {
+      const F = mapper(quadOf(p)), o2 = []; let all = 0;
+      const line = (hor, at, from, to, n) => {
+        const found = [];
+        for (let k = 0; k < n; k++) {
+          const t = from + (to - from) * (k + 0.5) / n, c = hor ? F(t, at) : F(at, t), e = hor ? F(t, at + 0.01) : F(at + 0.01, t); all++;
+          let nx = (e[0] - c[0]) / 0.01, ny = (e[1] - c[1]) / 0.01; const L = Math.hypot(nx, ny); nx /= L; ny /= L;
+          const len = L * (hor ? 1 : 1 / FORM.ratio), r = Math.max(2.5, rad * len), pad = 0.016 * len + 1.5, m = Math.ceil((r + pad) * 2), I = [];
+          for (let i = -m; i <= m; i++) I.push(px(im, c[0] + nx * i / 2, c[1] + ny * i / 2));
+          let hi = 0, lw = 255; for (const v of I) if (v >= 0) { if (v > hi) hi = v; if (v < lw) lw = v; } if (hi - lw < 22) continue;
+          const th = (hi + lw) / 2; let bst = null, s = -1;
+          for (let i = 0; i <= I.length; i++) { const dk = i < I.length && I[i] >= 0 && I[i] < th; if (dk && s < 0) s = i; if (!dk && s >= 0) { if (s > 0 && i < I.length && I[i] >= 0 && I[s - 1] >= 0 && i - s <= 0.024 * len * 2 + 4) { const z = ((s + i - 1) / 2 - m) / 2; if (Math.abs(z) <= r && (!bst || Math.abs(z) < Math.abs(bst))) bst = z; } s = -1; } }
+          if (bst === null) continue;
+          found.push({ u: hor ? t : at, v: hor ? at : t, x: c[0] + nx * bst, y: c[1] + ny * bst, nx, ny, z: bst, w: 1 });
+        }
+        // 同じ線の中で大きく外れた点（文字など）は捨てる
+        if (found.length < 3) return 0;
+        const zs = found.map(f => f.z).sort((a, b) => a - b), md = zs[zs.length >> 1];
+        let c = 0; for (const f of found) if (Math.abs(f.z - md) < Math.max(2, rad * 250)) { o2.push(f); c++; }
+        return c;
+      };
+      for (const [v, a, b] of FORM.rows) line(true, v, a, b, b > 0.7 ? 22 : 13);
+      for (const [u, a, b] of [...FORM.cols, [right, 0.11, 0.98]]) line(false, u, a, b, b - a > 0.5 ? 18 : b - a > 0.3 ? 11 : 6);
+      if (rad < 0.015) {
+        // 行番号の黒四角の左右のふち
+        for (const v of [0.02, 0.032, 0.044, 0.056, 0.068]) for (const [u, dir] of [[FORM.box[0], 1], [FORM.box[1], -1]]) {
+          const c = F(u, v), e = F(u + 0.01, v), L = Math.hypot(e[0] - c[0], e[1] - c[1]), nx = (e[0] - c[0]) / L, ny = (e[1] - c[1]) / L, r = Math.round(2.6 * L), I = [];
+          for (let i = -r * 2; i <= r * 2; i++) I.push(px(im, c[0] + nx * dir * i / 2, c[1] + ny * dir * i / 2));
+          const hi = Math.max(...I), lo = Math.min(...I.filter(z => z >= 0)); if (hi - lo < 40) continue;
+          const th = (hi + lo) / 2, i = I.findIndex((z, k) => k > 0 && z >= 0 && z < th && I[k - 1] >= th && k + 3 < I.length && I[k + 3] < th); if (i > 0) { const z = (i - 0.5 - r * 2) / 2 * dir; o2.push({ u, v, x: c[0] + nx * z, y: c[1] + ny * z, nx, ny, w: 1 }); }
+        }
+      }
+      if (o2.length < 40) return null;
+      let q = solveCorners(p, o2); if (!q) return null;
+      const G = mapper(quadOf(q)); let good = 0; for (const o of o2) { const c = G(o.u, o.v), r = Math.abs((o.x - c[0]) * o.nx + (o.y - c[1]) * o.ny); o.r = r; o.w = 1 / (1 + (r / 1.2) ** 2); if (r < 1.6) good++; } all = Math.max(all, o2.length);
+      q = solveCorners(q, o2); if (!q) return null;
+      p = q; fit = good / all;
+    }
+    return { p, fit, right };
   }
 
   // 上段の帯の中で、黒四角（行番号）の左右の位置を探す
@@ -380,6 +568,92 @@ const LabelOCR = (() => {
     return lit(first.x0 - dw * 2.4, first.x0 - 1) || lit(last.x1 + 1, last.x1 + dw * 1.2);
   }
 
+
+  // 型の中の四角い場所を、遠近も直して切り出した白黒の濃さ（H＝枠の高さを何画素にするか）
+  function warpGray(src, F, u0, u1, v0, v1, H) {
+    const w = Math.round((u1 - u0) * H * FORM.ratio), h = Math.round((v1 - v0) * H), c = [F(u0, v0), F(u1, v0), F(u1, v1), F(u0, v1)];
+    const ax = Math.max(0, Math.floor(Math.min(...c.map(p => p[0]))) - 1), ay = Math.max(0, Math.floor(Math.min(...c.map(p => p[1]))) - 1), bx = Math.min(src.width, Math.ceil(Math.max(...c.map(p => p[0]))) + 2), by = Math.min(src.height, Math.ceil(Math.max(...c.map(p => p[1]))) + 2);
+    if (bx - ax < 8 || by - ay < 8) return null;
+    const d = src.getContext('2d', { willReadFrequently: true }).getImageData(ax, ay, bx - ax, by - ay).data, W = bx - ax, hh = by - ay, s = new Uint8ClampedArray(W * hh);
+    for (let i = 0, j = 0; j < s.length; i += 4, j++) s[j] = (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000;
+    const im = { g: s, w: W, h: hh }, g = new Uint8ClampedArray(w * h); let out = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const q = F(u0 + (x + 0.5) / w * (u1 - u0), v0 + (y + 0.5) / h * (v1 - v0)), v = px(im, q[0] - ax, q[1] - ay); if (v < 0) out++; g[y * w + x] = v < 0 ? 0 : v; }
+    return { g, w, h, out: out / g.length, X: u => (u - u0) / (u1 - u0) * w, Y: v => (v - v0) / (v1 - v0) * h };
+  }
+  const cut = (c, t) => { const b = new Uint8Array(c.g.length); for (let i = 0; i < b.length; i++) b[i] = c.g[i] <= t ? 1 : 0; return { w: c.w, h: c.h, b }; };
+  // 上の段（受注番号と行番号の黒四角）
+  function formTop(src, F) {
+    const c = warpGray(src, F, -0.01, 0.45, -0.02, 0.115, 1163); if (!c) return null;
+    const bin = cut(c, otsu(c.g)), { w, h, b } = bin;
+    // 段のまん中から上下へ、罫線（黒が横に続く行）に当たるまで
+    const cols = []; for (let x = Math.round(c.X(0.02)); x < c.X(0.27); x += 2) cols.push(x); for (let x = Math.round(c.X(0.395)); x < w; x += 2) cols.push(x);
+    const dark = y => { let n = 0; for (const x of cols) n += b[y * w + x]; return n / cols.length > 0.5; };
+    let y0 = Math.round(c.Y(0.044)), y1 = y0; while (y0 > 0 && !dark(y0)) y0--; while (y1 < h - 1 && !dark(y1)) y1++;
+    if (y1 - y0 < h * 0.35 || y1 - y0 > h * 0.8) return { c };
+    const tb = sliceRows(bin, y0 + 2, y1 - 1), H = tb.h, m = Math.max(2, Math.round(H * 0.08));
+    // 黒四角：数字の上下のふちが黒い列の続き。白い縦すじ（印刷のかすれ）で切れていてもつなぐ
+    const full = x => { let n = 0; for (let y = 0; y < m; y++) n += tb.b[y * w + x] + tb.b[(H - 1 - y) * w + x]; return n >= m * 1.6; };
+    const runs = []; for (let x = Math.round(c.X(0.24)); x < c.X(0.43); x++) if (full(x)) { const l = runs[runs.length - 1]; if (l && x - l[1] <= w * 0.02) l[1] = x + 1; else runs.push([x, x + 1]); }
+    const U = (x) => x / w * 0.46, box = runs.find(r => U(r[1] - r[0]) > 0.055 && U(r[1] - r[0]) < 0.1 && Math.abs((r[0] + r[1]) / 2 - c.X(0.33)) < w * 0.07) || null;
+    if (!box) return { c, tb };
+    // 受注番号の所は、そこだけの明るさで白黒に分け直す（片側だけ光ったりぼけたりしていても読めるように）
+    const left = Math.max(0, Math.round(c.X(0.006))), oa = Math.round(c.X(0.02)), ob = box[0] - 4, part = new Uint8ClampedArray((ob - oa) * H);
+    for (let y = 0; y < H; y++) for (let x = oa; x < ob; x++) part[y * (ob - oa) + x - oa] = c.g[(y0 + 2 + y) * w + x];
+    // 黒四角の中も、そこだけの明るさで分け直す。mode＝白い縦すじが数字にかかった所の埋め方、bias＝白黒の境目のずらし
+    const wb = box[1] - box[0], pb = new Uint8ClampedArray(wb * H); for (let y = 0; y < H; y++) for (let x = 0; x < wb; x++) pb[y * wb + x] = c.g[(y0 + 2 + y) * w + box[0] + x];
+    const tq = otsu(pb); let streak = 0;
+    const boxBin = (bias, either) => {
+      const o = { w, h: H, b: tb.b.slice() }, B = o.b; streak = 0;
+      for (let y = 0; y < H; y++) for (let x = box[0]; x < box[1]; x++) B[y * w + x] = c.g[(y0 + 2 + y) * w + x] <= tq + bias ? 1 : 0;
+      const fl = x => { let n = 0; for (let y = 0; y < m; y++) n += B[y * w + x] + B[(H - 1 - y) * w + x]; return n >= m * 1.6; };
+      // 上下のふちまで白い細い列＝印刷のすじ。左右の色から埋め直す
+      const ss = []; for (let x = box[0] + 1; x < box[1] - 1;) { if (fl(x)) { x++; continue; } let e = x; while (e < box[1] - 1 && !fl(e)) e++; if (e - x <= w * 0.012) ss.push([x, e]); x = e; }
+      for (const [x, e] of ss) { streak += e - x; for (let y = 0; y < H; y++) { const l = B[y * w + x - 1], r = B[y * w + e], v = either ? (l && r ? 1 : 0) : (l || r ? 1 : 0); for (let k = x; k < e; k++) B[y * w + k] = v; } }
+      return o;
+    };
+    const fixed = { w, h: H, b: tb.b.slice() };
+    const t = otsu(part); for (let y = 0; y < H; y++) for (let x = left; x < box[0]; x++) fixed.b[y * w + x] = c.g[(y0 + 2 + y) * w + x] <= t ? 1 : 0;
+    return { c, tb: fixed, box, boxBin, left, get streak() { return streak; } };
+  }
+  // 右下の入数の欄。欄の四辺を見つけて、その中にあるものをそのまま読む
+  function formQty(src, F, right, bias = 0) {
+    const c = warpGray(src, F, 0.83, 1.02, 0.79, 1.025, 1000); if (!c) return { why: 'none' };
+    const raw = cut(c, otsu(c.g) + bias), { w, h, b } = raw, ya = Math.round(c.Y(0.85)), yb = Math.round(c.Y(0.975));
+    const colDark = x => { let n = 0; for (let y = ya; y < yb; y++) { const i = y * w + x; if (b[i] || b[i - 1] || b[i + 1]) n++; } return n / (yb - ya) > 0.72; };
+    const near = (from, to, step, f) => { for (let x = Math.round(from); step > 0 ? x < to : x > to; x += step) if (f(x)) { let e = x; while (f(e + step) && Math.abs(e - x) < w * 0.08) e += step; return e; } return -1; };
+    // 左の縦線：型の位置のまわり。右の縦線：左の線から数字2つ分より右で、最初に出てくる線
+    let xl = -1; for (const d of [0.012, 0.03]) { if (xl < 0) xl = near(Math.max(2, c.X(0.8646 - d)), c.X(0.8646 + d), 1, colDark); }
+    const lx = xl >= 0 ? xl : c.X(0.8646); let xr = -1; for (let x = Math.round(lx + (c.X(0.08) - c.X(0))); x < w - 2; x++) if (colDark(x)) { xr = x; break; }
+    if (xr >= 0 && Math.abs(xr - c.X(right)) > c.X(0.035) - c.X(0)) xr = -1;
+    const ca = Math.round(lx) + 4, cb = Math.round(xr >= 0 ? xr : c.X(right)) - 3, rowDark = y => { let n = 0; for (let x = ca; x < cb; x++) { const i = y * w + x; if (b[i]) n++; } return n / (cb - ca) > 0.6; };
+    let yt = -1, yd = -1; for (let y = Math.round(c.Y(0.8)); y < c.Y(0.85); y++) if (rowDark(y)) yt = y; for (let y = Math.round(c.Y(1.02)) - 1; y > c.Y(0.96); y--) if (rowDark(y)) yd = y;
+    const ra = Math.round(yt >= 0 ? yt : c.Y(0.824)) + 3, rb = Math.round(yd >= 0 ? yd : c.Y(1)) - 2, cw = cb - ca, ch = rb - ra, cell = { w: cw, h: ch, b: new Uint8Array(cw * ch) }, g = new Uint8ClampedArray(cw * ch);
+    for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) { cell.b[y * cw + x] = b[(ra + y) * w + ca + x]; g[y * cw + x] = c.g[(ra + y) * w + ca + x]; }
+    const sides = (xl >= 0) + (xr >= 0) + (yt >= 0) + (yd >= 0), base = { rule: xl >= 0, sides, c, cell };
+    const ink = trimEdges(cell), r = readInk(ink, 0.14, 160); if (!r) return { why: 'none', ...base };
+    const e = r.each, first = e[0], last = e[e.length - 1], y0 = Math.min(...e.map(d => d.y0)), y1 = Math.max(...e.map(d => d.y1)), hh = y1 - y0 + 1, dw = hh * 0.6, one = c.X(1) - c.X(0);
+    const res = { digits: r.digits, score: r.score, margin: r.margin, ink, ...base, gap: (cw - last.x1) / one, hr: hh / ch, cy: (y0 + y1) / 2 / ch };
+    // 欄の中に、数字として読まなかった黒が残っていないか
+    let rest = 0; for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) if (ink.b[y * cw + x] && !e.some(d => x >= d.x0 - 3 && x <= d.x1 + 3 && y >= d.y0 - 3 && y <= d.y1 + 3)) rest++;
+    // 欄の端につながった黒（指や影）が、数字の横にかぶっていないか。縦線のにじみは数えない
+    const eg = Math.max(3, cw * 0.05), over = (a, z) => { let n = 0; for (let y = y0; y <= y1; y++) for (let x = Math.round(a); x < z; x++) n += cell.b[y * cw + x]; return n > hh * dw * 0.06; };
+    if (over(eg, first.x0 - 2) || over(last.x1 + 3, cw - eg)) rest = 1e9;
+    if (xl < 0 && xr < 0) res.why = 'cut';
+    else if (rest > hh * dw * 0.06 || r.digits[0] === '0') res.why = 'left';   // 0で始まる入数はない＝左の桁が消えている
+    else if (e.some(d => d.y1 - d.y0 + 1 < hh * 0.8) || res.hr < 0.2 || res.hr > 0.48 || res.cy < 0.25 || res.cy > 0.65) res.why = 'size';
+    // 入数は右づめ。右の線とのあいだに数字1つ分のあきがあれば、右の桁が光などで消えている
+    else if (res.gap > 0.037 || res.gap < 0.004) res.why = 'short';
+    else if (glare(g, cw, 0, cell, first, last, y0, y1, dw)) res.why = 'glare';
+    return res;
+  }
+  // 型合わせ：罫線から見当 → 紙の四隅から見当 の順に試し、罫線が十分のったものを使う
+  function findForm(src, quads) {
+    const im = smallGray(src); let best = null;
+    const go = p => { const f = fitForm(im, p); if (f && (!best || f.fit > best.fit)) best = f; return best && best.fit >= 0.75; };
+    if (!guessByRules(im).some(go)) quads().slice(0, 3).some(q => go(guessByPaper(q.p.map(z => z.map(v => v * im.s)))));
+    return best && best.fit >= 0.7 ? { p: best.p.map(z => z.map(v => v / im.s)), fit: best.fit, right: best.right } : null;
+  }
+
   // 文字読み取りの部品は、使い続けるとメモリが増えるので、150回ごとに新しいものに替える。
   // 替えるあいだ読み取りが止まらないよう、裏で用意しておいて、できたら次の読み取りの前に入れ替える
   let uses = 0, making = false, spare = null;
@@ -398,7 +672,43 @@ const LabelOCR = (() => {
   let keepForDebug = null;
   async function readLabelInner(src, debug, opts) {
     await init();
-    const quads = findQuads(src), lb = quads.length ? null : findLabelBox(src);
+    let qz = null; const quadsOf = () => qz || (qz = findQuads(src));
+    const f = opts.noForm ? null : findForm(src, quadsOf);
+    if (f) { const r = await readByForm(src, f, debug, opts); if (r) return r; }
+    return readByPaper(src, quadsOf(), debug, opts);
+  }
+  // 型が合ったラベルを読む
+  async function readByForm(src, f, debug, opts) {
+    const F = mapper(f), T = formTop(src, F); if (!T || !T.box) return null;
+    const soft = softOf(T.c.g, T.c.w, T.c.h);
+    if (opts.maxSoft && soft > opts.maxSoft) return { blur: true, soft, quad: true };
+    const { tb, box, left } = T; let order = null, line = null, lineScore = 0, qty = null, rawOrder = '', shapeOrder = '';
+    const os = readInk(sliceCols(tb, left, box[0]), 0.3, 120); if (os) shapeOrder = os.digits;
+    if (!(opts.known && opts.known.has(shapeOrder)) || (opts.twins && opts.twins.has(shapeOrder))) {
+      rawOrder = await ocrDigits(binToCanvas(tb, left, box[0]));
+      const m = rawOrder.match(/\d{9}/); if (m) order = m[0];
+    }
+    // 行番号：はっきり読めなければ、白黒の境目やすじの埋め方を変えて読み直す。
+    // どれか1つでも、それなりの形で違う数字に読めたら決めない（5と6など、すじ1本で変わる数字があるため）
+    let ld = readBoxDigits(T.boxBin(0, false), box); const okL = r => r && r.score >= 0.78 && !(T.streak > 0 && r.each.some(c => c.d === '7' && c.rank[1][0] === '1' && c.mg < 0.15)) && r.clear && r.shapeOk && !r.lost && r.off < 0.07;
+    { const all = [ld]; if (T.streak > 0) all.push(readBoxDigits(T.boxBin(0, true), box));
+      if (!okL(ld)) all.push(readBoxDigits(T.boxBin(18, false), box), readBoxDigits(T.boxBin(-18, false), box));
+      const g = all.find(okL); ld = g && g.digits[0] !== '0' && all.every(r => !r || r.score < 0.72 || r.digits === g.digits) ? g : null; }
+    if (okL(ld)) { line = Number(ld.digits); lineScore = ld.score; }
+    // 入数も同じ
+    const okQ = r => r.digits && !r.why && r.score >= 0.82 && r.margin >= 0.03;
+    let q = formQty(src, F, f.right);
+    if (!okQ(q)) { const all = [q, ...[-22, 18].map(b => formQty(src, F, f.right, b))], g = all.find(okQ); if (g && all.every(r => !r.digits || r.score < 0.72 || r.digits === g.digits)) q = g; }
+    const sure = q.digits && q.score >= 0.82 && q.margin >= 0.03; let rawQty = '';
+    if (q.digits && !q.why && !sure) rawQty = await ocrDigits(binToCanvas(q.ink));
+    const mq = rawQty.replace(/-/g, '').match(/\d{1,4}/);
+    if (q.digits && !q.why && (sure || (mq && q.score > 0.72 && q.digits === mq[0]))) qty = Number(q.digits);
+    if (debug) debug({ form: f, T, ld, q, soft, rawOrder, shapeOrder, rawQty });
+    return { order, orderDigits: rawOrder.replace(/\D/g, ''), shapeOrder, line, qty, lineScore, soft, quad: true, form: f.fit, qtyWhy: q.why || null };
+  }
+  // 型が合わなかったときの読み方（紙の端を手がかりにする）
+  async function readByPaper(src, quads, debug, opts) {
+    const lb = quads.length ? null : findLabelBox(src);
     // 上段（受注番号と黒四角）：ラベル上部を広めに切り出し、上下の太い罫線にはさまれた帯を探す
     const topOf = quad => {
       const strip = cropLabel(src, quad, lb, 0, 0, 0.6, 0.26, 320), soft = softness(strip);
@@ -446,8 +756,9 @@ const LabelOCR = (() => {
   }
   // ぼけ・ぶれの大きさ：白から黒へ変わりきるまでの幅（画素）。くっきりしているほど小さい。
   // 手ぶれは向きがあるので、横と縦の両方で測って悪いほうをとる
-  function softness(c) {
-    const g = grayOf(c), w = c.width, h = c.height, hist = new Uint32Array(256);
+  const softness = c => softOf(grayOf(c), c.width, c.height);
+  function softOf(g, w, h) {
+    const hist = new Uint32Array(256);
     for (let i = 0; i < g.length; i += 3) hist[g[i]]++;
     const pct = (a, f) => { let n = 0; for (const v of a) n += v; let k = 0; for (let i = 0; i < 256; i++) { k += a[i]; if (k >= n * f) return i; } return 255; };
     const span = pct(hist, 0.9) - pct(hist, 0.03); if (span < 20) return 99;
@@ -665,5 +976,5 @@ const LabelOCR = (() => {
     return dp[m][n];
   }
 
-  return { init, readLabel, readSheet, _dbg: { readInk, trimEdges, binarize, opening, findBarcodes, findQuads, cropLabel, readQty } };
+  return { init, readLabel, readSheet, _dbg: { readInk, trimEdges, binarize, opening, findBarcodes, findQuads, cropLabel, readQty, fitForm, guessByRules, guessByPaper, smallGray, mapper, FORM, findForm, formTop, formQty, readBoxDigits } };
 })();
