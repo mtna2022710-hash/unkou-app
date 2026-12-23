@@ -62,7 +62,7 @@ button{cursor:pointer}
 .p-head select{border:1px solid var(--line);background:var(--sunk);border-radius:8px;padding:6px 8px;font-size:13px}
 .p-body{flex:1;padding:14px 14px 24px;display:flex;flex-direction:column;gap:14px}
 .tabs{position:sticky;bottom:0;z-index:5;display:grid;grid-template-columns:repeat(4,1fr);background:var(--surface);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom,0px)}
-.tabs button{border:0;background:none;padding:9px 4px 10px;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:12px;font-weight:700;color:var(--muted)}
+.tabs button{height:63px;justify-content:center;border:0;background:none;padding:9px 4px 10px;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:12px;font-weight:700;color:var(--muted)}
 .tabs button svg{width:24px;height:24px}
 .tabs button[aria-current="page"]{color:var(--accent)}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:14px}
@@ -154,6 +154,9 @@ tr.bdetail td{background:var(--sunk);white-space:normal}
 .tel{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .tel b{font-size:17px;letter-spacing:.02em;user-select:all}
 .fixbar{position:sticky;bottom:0;background:linear-gradient(to top,var(--bg) 70%,transparent);padding:12px 0 4px;margin-top:auto}
+/* 下のタブがある画面では、タブの裏に隠れないように、すぐ上に出す（64px＝タブの高さ） */
+.fixbar.up{bottom:calc(64px + env(safe-area-inset-bottom,0px));z-index:4;padding-bottom:10px}
+body:has(.fixbar.up) .toast{bottom:calc(150px + env(safe-area-inset-bottom,0px))}
 label.f{display:flex;flex-direction:column;gap:6px;font-weight:700;font-size:14px}
 label.f small{font-weight:400;color:var(--muted)}
 .inp{border:1px solid var(--line);background:var(--surface);border-radius:10px;padding:12px;font-size:17px;width:100%}
@@ -1370,7 +1373,7 @@ function dLoad(){
         ${open ? `<div class="lc-man ${s2}"><span class="k">手で</span><input id="lc-q" type="number" inputmode="numeric" min="1" value="${Math.max(1, r.qty - got)}" aria-label="足す数"><button class="btn" data-act="ladd" data-id="${esc(id)}">追加</button><button class="btn" data-act="lundo" data-id="${esc(id)}">1つ取消</button></div>` : ''}`; }).join('')}
     </div>`; }).join('') || `<div class="card" style="text-align:center;color:var(--muted)">${tab === 'yoizumi' ? '今日積む宵積はありません' : '今日の納品はまだ振り分けられていません'}</div>`}
   ${sc.length ? `<button class="chip" data-act="lreset" style="align-self:flex-start;${S.d.lconfirm ? 'color:var(--bad);border-color:var(--bad)' : ''}">${S.d.lconfirm ? 'もう一度押すと、この読み取りを全部消します' : `${LOADTAB[tab]}の読み取りをやり直す`}</button>` : ''}
-  ${rows.length ? `<div class="fixbar"><button class="btn primary block" data-act="lscan">${I.scan}カメラで読み取る</button></div>` : ''}`;
+  ${rows.length ? `<div class="fixbar up"><button class="btn primary block" data-act="lscan">${I.scan}カメラで読み取る</button></div>` : ''}`;
 }
 function renderDriver(){
   const sc = S.d.screen;
