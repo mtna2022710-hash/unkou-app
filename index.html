@@ -1450,8 +1450,10 @@ function splitUI(s){
 }
 function datePick(date){
   const days = pastDays(yoiPage()), op = (x, t) => `<option value="${x}" ${x === date ? 'selected' : ''}>${t}${fmtDate(x)}</option>`;
-  const other = date !== TODAY && date !== TOMORROW && !days.includes(date) ? op(date, '') : '';
-  return `<select id="board-date" class="${date === TODAY ? '' : 'moved'}" aria-label="${yoiPage() ? '宵積み状況' : '配送状況'}の日付">${op(TODAY, '今日 ')}${op(TOMORROW, '明日 ')}${other}${days.length ? `<optgroup label="過去2週間">${days.map(x => op(x, '')).join('')}</optgroup>` : ''}</select>`;
+  // 明日より先の分（日付が先の引取など）も選べるようにする
+  const later = [...new Set(S.items.filter(i => i.date > TOMORROW && isYoi(i) === yoiPage()).map(i => i.date))].sort();
+  const other = date !== TODAY && date !== TOMORROW && !days.includes(date) && !later.includes(date) ? op(date, '') : '';
+  return `<select id="board-date" class="${date === TODAY ? '' : 'moved'}" aria-label="${yoiPage() ? '宵積み状況' : '配送状況'}の日付">${op(TODAY, '今日 ')}${op(TOMORROW, '明日 ')}${other}${later.length ? `<optgroup label="この先">${later.map(x => op(x, '')).join('')}</optgroup>` : ''}${days.length ? `<optgroup label="過去2週間">${days.map(x => op(x, '')).join('')}</optgroup>` : ''}</select>`;
 }
 function aBoard(){
   const yoi = yoiPage(), date = boardDate(), past = (yoi ? dueOf({kind:'宵積', date}) : date) < TODAY, tonight = yoi && date >= TODAY;   // tonight＝これから積む宵積。前の日に積んだ宵積は、届ける日が過ぎるまで past にしない
