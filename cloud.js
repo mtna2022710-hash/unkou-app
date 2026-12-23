@@ -108,7 +108,7 @@ async function login() {
 /* ---------- ログイン後：データの受け取りを始める ---------- */
 function enter() {
   const S = A.S;
-  S.real = null; S.items = []; S.canceled = []; S.areas = null; S.loads = {}; S.drivers = []; S.staff = []; S.vehicles = [];
+  S.real = null; S.items = []; S.canceled = []; S.areas = null; S.places = {}; S.loads = {}; S.drivers = []; S.staff = []; S.vehicles = [];
   S.rollcalls = []; S.fuels = []; S.reports = []; S.maint = []; S.dailychecks = []; S.returns = []; S.dc = null; S.rc = null; S.chat = []; S.lastRead = {}; chatReady = false;
   if (S.d) { S.d.screen = null; S.d.form = {}; S.d.tab = 'home'; }   // 前の人の画面を引き継がない
   try { S.loadStats = JSON.parse(localStorage.getItem('mu.loadstats') || '{}'); } catch (e) { S.loadStats = {}; }
@@ -146,6 +146,8 @@ function enter() {
     ready.items = true; rerender();
   }, e => A.toast('配送データを読み込めません：' + errText(e))));
 
+  // 引取先の名前と住所（引取のPDFを入れたときに使う）
+  if (C.role !== 'driver') unsubs.push(db.collection('meta').doc('places').onSnapshot(d => { S.places = (d.exists && d.data().map) || {}; }, () => {}));
   // 方面ごとの担当（取り込みのとき、新しい行に自動で担当を入れる）
   if (C.role !== 'driver') unsubs.push(db.collection('meta').doc('areas').onSnapshot(d => { S.areas = (d.exists && d.data().map) || {}; rerender(); }, () => {}));
 
@@ -213,8 +215,10 @@ function commit(ops) {   // ops: [kind, id, data] を500件ずつまとめて送
 }
 const pick = (o, keys) => Object.fromEntries(keys.map(k => [k, o[k] ?? '']));
 const ITEM_KEYS = ['date', 'order', 'line', 'dest', 'code', 'site', 'by', 'addr1', 'addr2', 'tel', 'kind', 'area', 'mat', 'thick', 'color', 'product', 'len', 'qty', 'kg', 'driver', 'driverName', 'status', 'doneAt', 'manual'];
+const PICK_KEYS = ['pickup', 'cs', 'kgX', 'src', 'twinOf'];   // 引取だけの項目：引取の印・ケース数・付属の重さ・PDFから・2台目のもと
+C.savePlaces = map => C.on && db.collection('meta').doc('places').set({ map, by: C.name, at: stampNow() }).catch(e => A.toast('引取先を保存できませんでした：' + errText(e)));
 C.updateItems = (items, keys) => C.on && commit(items.map(it => ['update', it.id, pick(it, keys)])).catch(() => {});
-C.setItems = items => C.on && commit(items.map(it => ['set', it.id, pick(it, [...ITEM_KEYS, 'manualBy'])])).catch(() => {});   // manualBy＝手で追加した人
+C.setItems = items => C.on && commit(items.map(it => ['set', it.id, pick(it, [...ITEM_KEYS, 'manualBy', ...PICK_KEYS.filter(k => it[k])])])).catch(() => {});   // manualBy＝手で追加した人
 C.deleteItems = ids => C.on && commit(ids.map(id => ['delete', id])).catch(() => {});
 C.newId = () => 'M-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
@@ -373,8 +377,9 @@ C.planImport = function (r) {
     p.canceled.push(i); p.ops.push(['update', id, { cancel: cancelMark('file') }]);
   });
   p.notify = p.added.filter(q => oldDates.has(q.date));   // その日の最初の取り込みでは、追加のお知らせを流さない
-  const manual = new Map(S.items.filter(i => i.manual).map(i => [placeKey(i), i.dest]));
-  p.twice = [...new Set(p.added.map(q => manual.get(placeKey(q))).filter(Boolean))];   // 「納品追加」と同じ届け先
+  // 引取は、同じ届け先でも納品とは別の荷物なので、引取どうしだけくらべる
+  const pk = i => i.pickup || i.kind === '引取', manual = new Map(S.items.filter(i => i.manual).map(i => [`${pk(i)}|${placeKey(i)}`, i.dest]));
+  p.twice = [...new Set(p.added.map(q => manual.get(`${pk(q)}|${placeKey(q)}`)).filter(Boolean))];   // 「納品追加」と同じ届け先
   return p;
 };
 C.importCSV = async function (r) {

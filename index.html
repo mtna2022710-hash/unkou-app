@@ -111,6 +111,14 @@ button.alert{border:2px solid var(--bad);width:100%;text-align:left}
 .stop .meta{font-size:13px;color:var(--muted)}
 .stop .wt{text-align:right;font-weight:700}
 .stop .wt small{display:block;font-weight:400;color:var(--muted);font-size:12px}
+.stop .wt.two{line-height:1.25}
+.sec{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:17px;font-weight:700;padding:4px 2px 0}
+.sec small{font-size:13px;font-weight:400;color:var(--muted)}
+.part,.pbox{display:flex;flex-direction:column;gap:10px}
+.bitems .part{flex:0 0 auto} .bitems .pbox{flex-direction:row;align-items:flex-start}
+.pline{grid-column:1 / -1;font-size:13px;color:var(--muted);margin-top:-2px}
+.pline b{color:var(--ink)}
+.drop.slim{padding:16px;flex-direction:row;flex-wrap:wrap;justify-content:center;gap:8px 12px}
 .section-t{font-size:13px;font-weight:700;color:var(--muted);letter-spacing:.06em;margin:4px 2px -4px}
 .items{border:1px solid var(--line);border-radius:var(--r);background:var(--surface);overflow:hidden}
 .items .oh{display:flex;justify-content:space-between;gap:8px;padding:9px 12px;background:var(--sunk);border-bottom:1px solid var(--line);font-size:13px;color:var(--muted)}
@@ -320,7 +328,7 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 .admin .chat-quick .chip{font-size:15px}
 .admin .chat-in textarea{font-size:17px}
 .admin .new-badge{font-size:14px}
-.admin .drop{padding:36px}
+.admin .drop{padding:36px} .admin .drop.slim{padding:18px}
 /* 上の帯も、管理画面のときは大きめ */
 .wrap:has(.admin) .switch{max-width:max(1440px,calc(720px + 50vw))}
 .wrap:has(.admin) .seg button{font-size:16px;padding:9px 16px}
@@ -409,7 +417,8 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 <script src="maps-config.js?v=2"></script>
 <script src="firebase-config.js?v=1"></script>
 <script src="xls.js?v=1"></script>
-<script src="cloud.js?v=26"></script>
+<script src="pickup.js?v=1"></script>
+<script src="cloud.js?v=27"></script>
 <script>
 (() => {
 // 試作のダミーデータは 11/25 の想定。本物のCSVを取り込んだら、本当の今日の日付で動く（useRealDates）
@@ -441,7 +450,7 @@ const I = {
 const S = {
   view:'driver', me:'d1',
   d:{tab:'home', date:TODAY, screen:null, form:{}, loadTab:'deliver', lopen:null, lconfirm:false},
-  loads:{}, loadStats:{}, canceled:[], areas:null,
+  loads:{}, loadStats:{}, canceled:[], areas:null, places:{},
   a:{page:'board', date:TODAY, driver:'all'},
   drivers:[
     {id:'d1', name:'山田 一郎', vehicle:'1155', license:'2028-09-15', role:'ドライバー'},
@@ -591,6 +600,9 @@ const licenseState = d => { if (!d.license) return null; const diff = (new Date(
    宵積　　　　　　：納期＝積む日。届けるのは次の配送日（18日のファイルの宵積は、18日に積んで19日に着く）
    次の配送日＝データにある次の納期。まだなければ翌日（翌日を過ぎても次のデータがなければ、今日） */
 const isYoi = it => it.kind === '宵積';
+/* 引取：伝票の「納品時」＝区分は引取（その日の配達リストに出る）、「朝一」＝区分は宵積で、引取の印（pickup）が付く（前の配送日の宵積みに出る）
+   引取は、ラベルの照合の対象にしない */
+const isPick = it => it.kind === '引取' || it.pickup === true;
 let dueMemo = {};
 function dueOf(it){
   if (!isYoi(it)) return it.date;
@@ -602,9 +614,11 @@ function dueOf(it){
   return next > TODAY ? next : TODAY;
 }
 const mineOf = driverId => it => driverId === undefined || it.driver === driverId;
-const stopsOf = (date, driverId) => groupStops(S.items.filter(it => dueOf(it) === date && mineOf(driverId)(it)));        // その日に届ける分（前の日に積んだ宵積も入る）
+const stopsOf = (date, driverId, only = () => true) => joinPicks(groupStops(S.items.filter(it => dueOf(it) === date && mineOf(driverId)(it) && only(it))));        // その日に届ける分（前の日に積んだ宵積も入る）
 const yoiStops = (date, driverId) => groupStops(S.items.filter(it => isYoi(it) && it.date === date && mineOf(driverId)(it)));   // その日に積む宵積
-const stopByKey = key => groupStops(S.items.filter(it => stopKey(it) === key))[0];
+// 納品と引取を1件にまとめた届け先は、もとの目印を「‖」でつないだものを目印にする
+const inStop = key => { const ks = new Set(String(key).split('‖')); return it => ks.has(stopKey(it)); };
+const stopByKey = key => joinPicks(groupStops(S.items.filter(inStop(key))))[0];
 function groupStops(items){
   const map = new Map();
   items.forEach(it => {
@@ -612,7 +626,10 @@ function groupStops(items){
     if (!map.has(key)) map.set(key, {key, date:it.date, code:it.code, dest:it.dest, addr1:it.addr1, addr2:it.addr2, tel:it.tel, kind:it.kind, area:it.area||'', driver:it.driver, items:[]});
     const s = map.get(key); s.items.push(it); if (!s.tel && it.tel) s.tel = it.tel;
   });
-  return [...map.values()].map(s => {
+  return [...map.values()].map(finishStop);
+}
+function finishStop(s){
+    const ids = new Set(s.items.map(i => i.id)); s = {...s, items: s.items.filter(i => !(i.twinOf && ids.has(i.twinOf)))};   // 2台に分けた引取が同じ人に重なったら、1台分だけ数える
     const orders = [...new Set(s.items.map(i=>i.order))];
     const sites = [...new Set(s.items.map(i=>i.site).filter(Boolean))];
     const times = s.items.map(i=>i.doneAt).filter(Boolean).sort();
@@ -621,8 +638,21 @@ function groupStops(items){
     if (common.length < 4) common = names[0];
     return {...s, dest: common, orders, site: sites.length > 1 ? `${sites[0]} ほか${sites.length-1}件` : (sites[0] || ''),
       kg:s.items.reduce((a,b)=>a+Number(b.kg||0),0), done:s.items.every(i=>i.status==='完了'), doneAt:times.at(-1) || ''};
-  });
 }
+// 同じ人・同じ住所の納品があれば、引取をその1件にまとめる（完了の報告が1回で済むように）。会社名も同じ所を先に選ぶ
+const addrOf = it => (it.addr1 || '').normalize('NFKC').replace(/\s/g, '');
+function joinPicks(stops){
+  const only = s => s.items.every(isPick), out = stops.filter(s => !only(s));
+  stops.filter(only).forEach(p => {
+    const near = out.filter(s => s.driver === p.driver && addrOf(p) && addrOf(s) === addrOf(p)), t = near.find(s => companyOf(s.dest) === companyOf(p.dest)) || near[0];
+    if (t) out[out.indexOf(t)] = finishStop({...t, key:`${t.key}‖${p.key}`, tel:t.tel || p.tel, items:[...t.items, ...p.items]}); else out.push(p);
+  });
+  return out;
+}
+const picksOf = s => s.items.filter(isPick), hasPick = s => s.items.some(isPick), sumKg = its => its.reduce((a, b) => a + Number(b.kg || 0), 0);
+// 2台に分けた引取の、もう1台
+const twinOf = it => S.items.find(x => x.id !== it.id && (x.twinOf === it.id || x.id === it.twinOf));
+const mateOf = s => { for (const i of picksOf(s)){ const t = twinOf(i); if (t) return t; } return null; };
 // 1件＝同じ日・同じ担当・同じ会社（株式会社〇〇）・同じ住所。担当者名や「〇〇様」が違っても1件。
 // 会社名が同じでも住所が違う店舗（〇〇店・〇〇倉庫が別の場所）は別の1件。
 const CORP = /株式会社|\(株\)|有限会社|\(有\)|合同会社/;
@@ -643,16 +673,22 @@ function stopKey(it){ const a = (it.addr1 || '').normalize('NFKC').replace(/\s/g
 const orderStops = list => { const done = list.filter(s=>s.done), open = list.filter(s=>!s.done); return [...open, ...done]; };
 function progress(date, id){ const st = stopsOf(date, id); const d = st.filter(s=>s.done); return {total:st.length, done:d.length, kgLeft:st.filter(s=>!s.done).reduce((a,s)=>a+s.kg,0), kgAll:st.reduce((a,s)=>a+s.kg,0)}; }
 const mapUrl = s => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(s.addr1)}`;
+const PICKP = '<span class="pill p-acc">引取</span>';
+// 届け先の区分の印。引取が入っていれば「納品」と「引取」の両方を出す
+const stopPills = s => !hasPick(s) ? kindPill(s.kind) : `${s.items.some(isYoi) ? kindPill('宵積') : ''}${picksOf(s).length < s.items.length ? '<span class="pill p-ok">納品</span>' : ''}${PICKP}${picksOf(s).some(isYoi) ? '<span class="pill p-warn">朝一</span>' : ''}${mateOf(s) ? '<span class="pill p-info">2台</span>' : ''}`;
+const kindText = s => !hasPick(s) ? s.kind : [...new Set(s.items.map(i => isPick(i) ? (isYoi(i) ? '引取（朝一）' : '引取') : i.kind))].join('・');
+// 重さの欄。納品と引取が両方あるときは分けて出す
+const stopWt = s => { const p = picksOf(s); return p.length && p.length < s.items.length ? `<span class="wt two"><small>納品</small>${kg(s.kg - sumKg(p))}<small>引取</small>${kg(sumKg(p))}<small>kg・${s.items.length}品目</small></span>` : `<span class="wt">${kg(s.kg)}<small>kg・${s.items.length}品目</small></span>`; };
 const kindPill = k => k === '宵積' ? '<span class="pill p-info">宵積</span>' : k === '引取' ? '<span class="pill p-acc">引取</span>' : /直送/.test(k||'') ? '<span class="pill p-muted">直送</span>' : '';
 
 /* ---------- 積み込みの照合（ラベル照合） ----------
-   納品＝今日の納期で、送り区分が宵積・引取以外（引取は積み込まない）
+   納品＝今日の納期で、送り区分が宵積・引取以外（引取は、朝一の分も照合しない）
    宵積＝今日の納期で、送り区分が宵積（今日積んで、次の配送日に届ける分）
    どちらも0時に次の日の分へ切り替わる。明日の分は、先に取り込まれても0時までは出さない
    運行アプリで振り分けた担当（item.driver）が、そのまま照合の対象になる */
 const LOADTAB = {deliver:'納品', yoizumi:'宵積'};
 function loadRows(tab = S.d.loadTab, me = S.me){
-  return S.items.filter(it => it.driver === me && it.date === TODAY && (tab === 'yoizumi' ? isYoi(it) : !isYoi(it) && it.kind !== '引取'));
+  return S.items.filter(it => it.driver === me && it.date === TODAY && !isPick(it) && (tab === 'yoizumi' ? isYoi(it) : !isYoi(it)));
 }
 const loadKey = (tab = S.d.loadTab, me = S.me) => `${TODAY}|${me}|${tab}`;
 const loadScans = (tab, me) => (S.loads[loadKey(tab, me)] ||= []);
@@ -720,9 +756,9 @@ function yoizumiCard(){
         <span style="min-width:0">
           <span class="nm">${esc(s.dest)}</span>
           <span class="meta" style="display:block">${esc(s.addr1.replace(/^大阪府/,''))}</span>
-          <span class="row" style="gap:6px;margin-top:4px;flex-wrap:wrap">${kindPill(s.kind)}<span class="meta">${s.orders.length > 1 ? `伝票${s.orders.length}件　` : ''}${esc(s.site)}</span></span>
+          <span class="row" style="gap:6px;margin-top:4px;flex-wrap:wrap">${stopPills(s)}<span class="meta">${s.orders.length > 1 ? `伝票${s.orders.length}件　` : ''}${esc(s.site)}</span></span>
         </span>
-        <span class="wt">${kg(s.kg)}<small>kg・${s.items.length}品目</small></span>
+        ${stopWt(s)}
       </button>`).join('') : '<div class="k" style="padding:6px 0">今日の宵積はありません</div>'}
   </div>`;
 }
@@ -775,9 +811,9 @@ function dStops(){
       <span style="min-width:0">
         <span class="nm">${esc(s.dest)}</span>
         <span class="meta" style="display:block">${esc(s.addr1.replace(/^大阪府/,''))}</span>
-        <span class="row" style="gap:6px;margin-top:4px;flex-wrap:wrap">${s.done?`<span class="pill p-ok">完了 ${esc(s.doneAt)}</span>`:''}${kindPill(s.kind)}${s.items.some(i=>i.manual)?'<span class="pill p-acc">手入力</span>':''}<span class="meta">${s.orders.length > 1 ? `伝票${s.orders.length}件　` : ''}${esc(s.site)}</span></span>
+        <span class="row" style="gap:6px;margin-top:4px;flex-wrap:wrap">${s.done?`<span class="pill p-ok">完了 ${esc(s.doneAt)}</span>`:''}${stopPills(s)}${s.items.some(i=>i.manual && !isPick(i))?'<span class="pill p-acc">手入力</span>':''}<span class="meta">${s.orders.length > 1 ? `伝票${s.orders.length}件　` : ''}${esc(s.site)}</span></span>
       </span>
-      <span class="wt">${kg(s.kg)}<small>kg・${s.items.length}品目</small></span>
+      ${stopWt(s)}
     </button>`).join('') : `<div class="card" style="text-align:center;color:var(--muted)">${S.d.kindTab==='yoizumi' ? '宵積の届け先はありません' : '納品の届け先はまだありません'}</div>`}`;
 }
 // 材質名・色名（太字で大きく）。配送状況・宵積み状況・配達リスト・照合で同じものを使う
@@ -785,17 +821,21 @@ const matColor = it => it.mat || it.color ? `<span class="mc">${[it.mat, it.colo
 // 届け先の商品の一覧（受注ごと）。スマホの届け先画面と配送状況で同じものを使う
 // cx＝荷主様のキャンセルのボタンを出す
 const stopItems = (s, cx) => {
-  const off = S.canceled.filter(i => stopKey(i) === s.key), row = (it, x) => `<div class="it ${x ? 'cxl' : ''}"><span class="ln">${it.line}</span><span><span class="pn">${esc(it.product)}</span>${matColor(it)}<span class="spec" style="display:block">${[it.thick, it.len?`長さ ${Number(it.len).toLocaleString()}mm`:''].filter(Boolean).map(esc).join('・')}</span>${x ? '<span class="pill p-bad">キャンセル</span>' : cx ? cxBtn('item', it.id, [it], 'キャンセル') : ''}</span><span class="q">${Number(it.qty).toLocaleString()}<small>${kg(it.kg)}kg</small></span></div>`;
-  return [...new Set([...s.orders, ...off.map(i => i.order)])].map(o => { const its = s.items.filter(i=>i.order===o), xs = off.filter(i=>i.order===o), f0 = its[0] || xs[0]; return `
+  const off = S.canceled.filter(inStop(s.key)), row = (it, x) => `<div class="it ${x ? 'cxl' : ''}"><span class="ln">${it.line}</span><span><span class="pn">${esc(it.product)}</span>${matColor(it)}<span class="spec" style="display:block">${[it.thick, it.len?`長さ ${Number(it.len).toLocaleString()}mm`:''].filter(Boolean).map(esc).join('・')}</span>${x ? '<span class="pill p-bad">キャンセル</span>' : cx ? cxBtn('item', it.id, [it], 'キャンセル') : ''}</span><span class="q">${Number(it.qty).toLocaleString()}${it.cs ? `<small>${Number(it.cs).toLocaleString()}c/s</small>` : ''}<small>${kg(it.kg - (it.kgX || 0))}kg</small>${it.kgX ? `<small>＋付属 ${kg(it.kgX)}kg</small>` : ''}</span></div>`;
+  const block = (items, off) => [...new Set([...items, ...off].map(i => i.order))].map(o => { const its = items.filter(i=>i.order===o), xs = off.filter(i=>i.order===o), f0 = its[0] || xs[0]; return `
   <div class="items">
     <div class="oh"><span>受注 <b class="on">${esc(o)}</b>${f0.dest!==s.dest?`・${esc(f0.dest.replace(s.dest,'').trim() || f0.dest)}`:''}${f0.site?`・${esc(f0.site)}`:''}${f0.by?`・${esc(f0.by)}`:''}${cx && its.length > 1 ? `<br>${cxBtn('order', s.key + '\n' + o, its, 'この受注をキャンセル')}` : ''}</span><span>${kg(its.reduce((a,b)=>a+Number(b.kg||0),0))} kg</span></div>
     ${its.map(it => row(it)).join('')}${xs.map(it => row(it, true)).join('')}
   </div>`; }).join('');
+  if (!hasPick(s)) return block(s.items, off);
+  // 納品と引取を分けて並べる
+  const part = (name, items, off) => items.length || off.length ? `<div class="part"><div class="sec"><span>${name}</span><small>${items.length}品目・${kg(sumKg(items))} kg</small></div><div class="pbox">${block(items, off)}</div></div>` : '';
+  return part('納品', s.items.filter(i => !isPick(i)), off.filter(i => !isPick(i))) + part(picksOf(s).some(isYoi) ? '引取（朝一）' : '引取', picksOf(s), off.filter(isPick));
 };
 /* ---------- キャンセル（荷主様だけ）：届け先ごと・受注番号ごと・商品ごと ----------
    手入力の分（納品追加）は今までどおり「手入力分を削除」で消す。届け終わった分はキャンセルできない */
 const cxAble = its => its.filter(i => !i.manual && i.status !== '完了');
-const cxList = (kind, v) => cxAble(S.items.filter(i => kind === 'item' ? i.id === v : kind === 'order' ? stopKey(i) + '\n' + i.order === v : stopKey(i) === v));
+const cxList = (kind, v) => { const [k, o] = v.split('\n'); return cxAble(S.items.filter(i => kind === 'item' ? i.id === v : inStop(k)(i) && (kind !== 'order' || i.order === o))); };
 function cxBtn(kind, v, its, label){
   const n = cxAble(its).length; if (!n) return '';
   const id = `data-kind="${kind}" data-v="${esc(v)}"`, on = S.a.cx && S.a.cx.kind === kind && S.a.cx.v === v;
@@ -832,10 +872,11 @@ function dStopDetail(key){
   if (!s) return '<div class="card">見つかりません</div>';
   return `
   <div class="card stack">
-    <div class="row between"><span class="k">送り先コード ${esc(s.code)}${s.area?`　方面 ${esc(s.area)}`:''}　伝票 ${s.orders.length}件</span>${s.done?`<span class="pill p-ok">完了 ${esc(s.doneAt)}</span>`:'<span class="pill p-muted">配送中</span>'}</div>
+    <div class="row between"><span class="k">${s.code?`送り先コード ${esc(s.code)}　`:''}${s.area?`方面 ${esc(s.area)}　`:''}伝票 ${s.orders.length}件</span>${s.done?`<span class="pill p-ok">完了 ${esc(s.doneAt)}</span>`:'<span class="pill p-muted">配送中</span>'}</div>
     <div style="font-size:21px;font-weight:700;line-height:1.3">${esc(s.dest)}</div>
     <div class="addr">${esc(s.addr1)}${s.addr2?`<br>${esc(s.addr2)}`:''}</div>
-    <div class="row" style="gap:6px;flex-wrap:wrap">${kindPill(s.kind)}<span class="k">品目 ${s.items.length}・合計 <b style="color:var(--ink)">${kg(s.kg)} kg</b></span></div>
+    <div class="row" style="gap:6px;flex-wrap:wrap">${stopPills(s)}<span class="k">品目 ${s.items.length}・合計 <b style="color:var(--ink)">${kg(s.kg)} kg</b></span></div>
+    ${(m => m ? `<div class="k">引取は2台で行きます。もう1台：<b style="color:var(--ink)">${m.driver ? esc(drv(m.driver)?.name ?? '') + 'さん' : 'まだ決まっていません'}</b></div>` : '')(mateOf(s))}
     ${s.tel ? `<div class="tel"><span class="k">電話</span><b>${esc(s.tel)}</b><button class="btn" style="min-height:36px;padding:6px 10px" data-act="copy" data-text="${esc(s.tel)}">コピー</button></div>` : '<div class="k">電話番号の登録なし</div>'}
     <div class="grid2">
       <a class="btn primary" href="${mapUrl(s)}" target="_blank" rel="noopener">${I.nav}ナビ開始</a>
@@ -1379,9 +1420,34 @@ function pastDays(yoi){
 const yoiPage = () => S.a.page === 'yoi';
 const boardDate = (y = yoiPage()) => y ? (S.a.ydate || TODAY) : S.a.date;
 const onBoard = (x, date, y = yoiPage()) => y ? isYoi(x) : date <= TODAY || !isYoi(x);
-const boardStops = (date, y = yoiPage()) => y ? yoiStops(date) : stopsOf(date).filter(s => onBoard(s, date, y));
+const boardStops = (date, y = yoiPage()) => y ? yoiStops(date) : stopsOf(date, undefined, i => onBoard(i, date, y));
 // 宵積の積み込みの照合：全部の行がそろった件数を出す
-const loadedRows = s => { if (!s.driver || s.date !== TODAY) return 0; const t = tallyOf('yoizumi', s.driver); return s.items.filter(r => ['done','over'].includes(LabelCheck.stateOf(r, t))).length; };
+const loadedRows = s => { if (!s.driver || s.date !== TODAY) return 0; const t = tallyOf('yoizumi', s.driver); return s.items.filter(r => !isPick(r) && ['done','over'].includes(LabelCheck.stateOf(r, t))).length; };
+const manName = s => s.items.filter(i => i.manual).every(isPick) ? '引取' : s.items.some(i => i.manual && isPick(i)) ? '手入力分と引取' : '手入力分';
+const needRows = s => s.items.filter(i => !isPick(i)).length;   // 照合がいる行の数（引取は照合しない）
+/* ---------- 引取を2台に分ける ----------
+   もう1台にも、まったく同じ明細を出す（重さや本数は分けない。どう積むかは現地で決める） */
+function splitTwo(key, who){
+  const s = stopByKey(key); if (!s || !who) return;
+  if (who === s.driver){ toast('1台目と同じ人です。別の人を選んでください'); return; }
+  const add = picksOf(s).filter(i => !twinOf(i)).map(i => ({...i, id:`${i.id}_2`, twinOf:i.twinOf || i.id, driver:who, driverName:'', status:'配送中', doneAt:''}));
+  if (!add.length) return;
+  S.items.push(...add); if (CL()) Cloud.setItems(add);
+  S.a.split = null; toast(`${drv(who).name}さんにも同じ引取を出しました（2台）`);
+}
+function unsplit(key){
+  const del = S.items.filter(i => i.twinOf && inStop(key)(i)); if (!del.length) return;
+  if (CL()) Cloud.deleteItems(del.map(i => i.id));
+  S.items = S.items.filter(i => !del.includes(i)); toast('1台に戻しました');
+}
+function splitUI(s){
+  const ps = picksOf(s); if (!ps.length) return '';
+  const m = mateOf(s);
+  if (m) return `<span class="sub">2台で引取（もう1台：${m.driver ? esc(drv(m.driver)?.name ?? '') : '未割り当て'}）</span>${ps.some(i => i.twinOf) && !s.done ? `<button class="mini" style="margin-top:4px" data-act="unsplit" data-key="${esc(s.key)}">1台に戻す</button>` : ''}`;
+  if (s.done) return '';
+  return S.a.split === s.key ? `<span class="row" style="gap:6px;margin-top:6px"><select data-split="${esc(s.key)}" aria-label="2台目のドライバー"><option value="">2台目を選ぶ</option>${S.drivers.filter(d => d.id !== s.driver).map(d => `<option value="${d.id}">${esc(d.name)}</option>`).join('')}</select><button class="mini" data-act="splitno">やめる</button></span>`
+    : `<button class="mini" style="margin-top:6px" data-act="split2" data-key="${esc(s.key)}">${ps.length < s.items.length ? '引取を' : ''}2台に分ける</button>`;
+}
 function datePick(date){
   const days = pastDays(yoiPage()), op = (x, t) => `<option value="${x}" ${x === date ? 'selected' : ''}>${t}${fmtDate(x)}</option>`;
   const other = date !== TODAY && date !== TOMORROW && !days.includes(date) ? op(date, '') : '';
@@ -1389,7 +1455,7 @@ function datePick(date){
 }
 function aBoard(){
   const yoi = yoiPage(), date = boardDate(), past = (yoi ? dueOf({kind:'宵積', date}) : date) < TODAY, tonight = yoi && date >= TODAY;   // tonight＝これから積む宵積。前の日に積んだ宵積は、届ける日が過ぎるまで past にしない
-  const all = boardStops(date), yn = !yoi && date > TODAY ? stopsOf(date).filter(isYoi).length : 0;
+  const all = boardStops(date), yn = !yoi && date > TODAY ? stopsOf(date, undefined, isYoi).length : 0;
   const shown = S.a.driver==='all' ? all : S.a.driver==='none' ? all.filter(s=>!s.driver) : all.filter(s=>s.driver===S.a.driver);
   const unassigned = all.filter(s=>!s.driver).length;
   return `
@@ -1397,7 +1463,7 @@ function aBoard(){
     ${datePick(date)}</div>
   ${yoi ? `<div class="k">${fmtDate(date)} に積む宵積（${tonight ? '次の配送日に届ける分' : `${fmtDate(dueOf({kind:'宵積', date}))} に届ける分`}）</div>` : yn ? `<div class="k">宵積 ${yn}件は <button class="mini-link" style="font-size:inherit" data-act="apage" data-page="yoi">宵積み状況</button> にあります</div>` : ''}
   <div class="dcards">
-    ${S.drivers.map(d => { const mine = all.filter(s => s.driver === d.id), left = mine.filter(s => tonight ? loadedRows(s) < s.items.length : !s.done), p = {total:mine.length, done:mine.length - left.length, kg:left.reduce((a,s) => a + s.kg, 0)}, lic =   /* これから積む宵積は、照合が済んだ件数と、まだの分の重さ */ isShipper() ? null : licenseState(d);   /* 免許の期限は社内の話なので、荷主様には出さない */ return `
+    ${S.drivers.map(d => { const mine = all.filter(s => s.driver === d.id), left = mine.filter(s => tonight && needRows(s) ? loadedRows(s) < needRows(s) : !s.done), p = {total:mine.length, done:mine.length - left.length, kg:left.reduce((a,s) => a + s.kg, 0)}, lic =   /* これから積む宵積は、照合が済んだ件数と、まだの分の重さ */ isShipper() ? null : licenseState(d);   /* 免許の期限は社内の話なので、荷主様には出さない */ return `
       <div class="dcard" role="button" tabindex="0" style="${S.a.driver===d.id?'border-color:var(--accent)':''}" data-act="afilter" data-id="${d.id}">
         <div class="row between"><b>${esc(d.name)}</b><span class="k">車両 ${esc(d.vehicle||'未登録')}</span></div>
         ${d.tel ? `<a class="dtel" href="tel:${esc(d.tel.replace(/[^\d+]/g,''))}" aria-label="${esc(d.name)}さんに電話する ${esc(d.tel)}">${I.phone}${esc(d.tel)}</a>` : `<span class="dtel none">${I.phone}電話番号 未登録</span>`}
@@ -1415,12 +1481,12 @@ function aBoard(){
   <div class="tblwrap"><table class="board">
     <thead><tr><th>状態</th><th>送り先</th><th>住所</th><th>区分</th><th class="num">品目</th><th class="num">重量</th><th>ドライバー</th></tr></thead>
     <tbody>${shown.map(s=>{ const op = S.a.open?.has(s.key); return `<tr class="brow ${op?'bopened':''}" data-act="bopen" data-key="${esc(s.key)}">
-      <td>${s.done?`<span class="pill p-ok">完了 ${esc(s.doneAt)}</span>`:tonight ? (n => n === s.items.length ? '<span class="pill p-ok">照合済み</span>' : `<span class="pill ${n ? 'p-warn' : 'p-muted'}">${n ? `照合 ${n}/${s.items.length}行` : '照合まだ'}</span>`)(loadedRows(s)) : `<span class="pill p-muted">${past ? '完了の記録なし' : '配送中'}</span>`}</td>
-      <td><button class="bopen" data-act="bopen" data-key="${esc(s.key)}" aria-expanded="${op?'true':'false'}"><span class="caret" aria-hidden="true">▸</span>${esc(s.dest)}</button> ${s.items.some(i=>i.manual)?'<span class="pill p-acc">手入力</span>':''}<span class="sub">${s.area?`${esc(s.area)}・`:''}${s.site?`${esc(s.site)}・`:''}伝票 ${s.orders.length}件</span>
-        ${!past && s.items.some(i=>i.manual) && (!isShipper() || s.items.filter(i=>i.manual).every(i=>i.manualBy===Cloud.email)) ? (S.a.confirmDel===s.key ? `<span class="row" style="gap:6px;margin-top:6px"><button class="mini danger" data-act="delmanual" data-key="${esc(s.key)}">手入力分を削除する</button><button class="mini" data-act="canceldel">やめる</button></span>` : `<button class="mini" style="margin-top:6px" data-act="askdel" data-key="${esc(s.key)}">手入力分を削除</button>`) : ''}</td>
+      <td>${s.done?`<span class="pill p-ok">完了 ${esc(s.doneAt)}</span>`:tonight ? (n => !needRows(s) ? '<span class="pill p-muted">照合なし</span>' : n === needRows(s) ? '<span class="pill p-ok">照合済み</span>' : `<span class="pill ${n ? 'p-warn' : 'p-muted'}">${n ? `照合 ${n}/${needRows(s)}行` : '照合まだ'}</span>`)(loadedRows(s)) : `<span class="pill p-muted">${past ? '完了の記録なし' : '配送中'}</span>`}</td>
+      <td><button class="bopen" data-act="bopen" data-key="${esc(s.key)}" aria-expanded="${op?'true':'false'}"><span class="caret" aria-hidden="true">▸</span>${esc(s.dest)}</button> ${s.items.some(i=>i.manual && i.src !== 'pdf')?'<span class="pill p-acc">手入力</span>':''}${s.items.some(i=>i.src === 'pdf')?'<span class="pill p-info">PDF</span>':''}<span class="sub">${s.area?`${esc(s.area)}・`:''}${s.site?`${esc(s.site)}・`:''}伝票 ${s.orders.length}件</span>
+        ${!past && s.items.some(i=>i.manual) && (!isShipper() || s.items.filter(i=>i.manual).every(i=>i.manualBy===Cloud.email)) ? (S.a.confirmDel===s.key ? `<span class="row" style="gap:6px;margin-top:6px"><button class="mini danger" data-act="delmanual" data-key="${esc(s.key)}">${mateOf(s) ? '2台とも削除する' : `${manName(s)}を削除する`}</button><button class="mini" data-act="canceldel">やめる</button></span>` : `<button class="mini" style="margin-top:6px" data-act="askdel" data-key="${esc(s.key)}">${manName(s)}を削除</button>`) : ''}</td>
       <td>${keepNo(esc(s.addr1.replace(/^大阪府/,'')))}${s.addr2?`<span class="sub">${esc(s.addr2)}</span>`:''}</td>
-      <td>${esc(s.kind)}</td><td class="num">${s.items.length}</td><td class="num">${kg(s.kg)} kg</td>
-      <td>${isShipper() || past ? (s.driver ? esc(drv(s.driver)?.name ?? '') : '<span class="pill p-bad">未割り当て</span>') : `<select class="${s.driver?'':'unassigned'}" data-assign="${esc(s.key)}" aria-label="ドライバー"><option value="">未割り当て</option>${S.drivers.map(d=>`<option value="${d.id}" ${d.id===s.driver?'selected':''}>${esc(d.name)}</option>`).join('')}</select>`}</td>
+      <td>${esc(kindText(s))}</td><td class="num">${s.items.length}</td><td class="num">${kg(s.kg)} kg</td>
+      <td>${isShipper() || past ? (s.driver ? esc(drv(s.driver)?.name ?? '') : '<span class="pill p-bad">未割り当て</span>') : `<select class="${s.driver?'':'unassigned'}" data-assign="${esc(s.key)}" aria-label="ドライバー"><option value="">未割り当て</option>${S.drivers.map(d=>`<option value="${d.id}" ${d.id===s.driver?'selected':''}>${esc(d.name)}</option>`).join('')}</select>${splitUI(s)}`}</td>
     </tr>${op ? `<tr class="bdetail"><td colspan="7">
       <div class="row" style="gap:16px;flex-wrap:wrap;margin-bottom:8px"><span class="k">品目 ${s.items.length}・合計 <b style="color:var(--ink)">${kg(s.kg)} kg</b></span>${s.tel?`<span class="k">電話 <b style="color:var(--ink)">${esc(s.tel)}</b></span>`:''}${s.code?`<span class="k">送り先コード ${esc(s.code)}</span>`:''}${isShipper() && !past ? cxBtn('stop', s.key, s.items, 'この届け先を全部キャンセル') : ''}</div>
       <div class="bitems">${stopItems(s, isShipper() && !past)}</div></td></tr>` : ''}`; }).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted)">該当なし</td></tr>'}</tbody>
@@ -1428,18 +1494,72 @@ function aBoard(){
   ${cxBoard(date, yoi, past)}`;
 }
 /* ---------- 親：納品追加 ---------- */
-const blankAdd = () => ({date:S.a.date === TOMORROW ? TOMORROW : TODAY, driver:'', dest:'', addr1:'', addr2:'', tel:'', kind:'納品', site:'', by:'', lines:[{product:'', len:'', qty:'', kg:''}]});
-const addDay = kind => kind === '宵積' ? '積む日（届けるのは次の配送日）' : '配達日';
+const blankAdd = () => ({date:S.a.date === TOMORROW ? TOMORROW : TODAY, driver:'', dest:'', code:'', addr1:'', addr2:'', tel:'', kind:'納品', site:'', by:'', kgX:'', lines:[{product:'', len:'', qty:'', kg:''}]});
+const KINDS = [['納品','納品'],['納品直送','納品直送'],['宵積','宵積'],['引取','引取（納品時）'],['朝一','引取（朝一）']];
+const addYoi = k => k === '宵積' || k === '朝一', addPick = k => k === '引取' || k === '朝一';
+const addDay = kind => kind === '宵積' ? '積む日（届けるのは次の配送日）' : kind === '朝一' ? '宵積みに出す日（引取の前の配送日）' : kind === '引取' ? '引取日' : '配達日';
+/* ---------- 引取伝票のPDFから入力欄を埋める ---------- */
+// 朝一の引取を出す日＝引取日の前の配送日。前の日が日曜やデータのない土曜なら、その前の配送日
+function dayBefore(d){
+  const back = x => { const t = new Date(x + 'T00:00:00'); t.setDate(t.getDate() - 1); return `${t.getFullYear()}-${pad2(t.getMonth()+1)}-${pad2(t.getDate())}`; };
+  const has = new Set(S.items.map(i => i.date)), wd = x => new Date(x + 'T00:00:00').getDay();
+  let p = back(d);
+  if (wd(p) === 0 && !has.has(p)){ p = back(p); if (!has.has(p) && has.has(back(p))) p = back(p); }
+  return p;
+}
+// 会社名をくらべる形：株式会社などと空白を取り、「冨」と「富」は同じとみなす
+const coreName = n => String(n || '').normalize('NFKC').replace(/株式会社|有限会社|合同会社|\((株|有|同)\)/g, '').replace(/冨/g, '富').replace(/\s/g, '');
+// 引取先の住所：前に登録した引取先 → Excelのデータにある同じ会社、の順に探す
+function findPlaces(name){
+  const c = coreName(name); if (!c) return [];
+  const m = new Map(), put = x => { const k = `${x.dest}|${addrOf(x)}`; if (x.addr1 && !m.has(k)) m.set(k, {dest:x.dest, code:x.code || '', addr1:x.addr1, addr2:x.addr2 || '', tel:x.tel || ''}); };
+  const all = [...Object.values(S.places || {}), ...S.items], same = all.filter(x => coreName(x.dest) === c);
+  (same.length ? same : all.filter(x => coreName(x.dest).startsWith(c))).forEach(put);
+  return [...m.values()];
+}
+const usePlace = x => Object.assign(S.a.add, x);
+// 材質・色・商品名の書き方を、Excelのデータにある書き方にそろえる（全角・半角と空白のちがいだけ）
+function likeExcel(k, v){ const f = x => String(x || '').normalize('NFKC').replace(/\s/g, '').toUpperCase(), t = f(v); return (t && S.items.find(i => i.src !== 'pdf' && f(i[k]) === t)?.[k]) || v; }
+async function takePDF(file){
+  if (S.a.pdf?.busy) return;
+  S.a.pdf = {busy:true, name:file?.name || ''}; render();
+  let r; try { r = await PickupPDF.read(file); } catch (e){ S.a.pdf = {name:file?.name || '', fail:/[ぁ-ん]/.test(e?.message) ? e.message : 'PDFを読めませんでした。下の欄に手で入れてください'}; render(); return; }
+  fillPDF(r, file.name);
+}
+function fillPDF(r, name){
+  const kind = r.timing === '朝一' ? '朝一' : r.timing === '納品時' ? '引取' : '';
+  S.a.add = {...blankAdd(), kind, date: !r.date ? '' : kind === '朝一' ? dayBefore(r.date) : r.date, dest:r.dest, kgX:r.kgX || '', pdf:{date:r.date},
+    lines:r.lines.map(l => ({...l, mat:likeExcel('mat', l.mat), color:likeExcel('color', l.color), product:likeExcel('product', l.product), len:l.len || '', qty:l.qty || '', kg:l.kg || ''}))};
+  const ps = findPlaces(r.dest); if (ps.length) usePlace(ps[0]);
+  S.a.pdf = {name, r, places:ps}; render();
+}
+const pdfDup = () => { const os = new Set((S.a.add?.lines || []).map(l => l.order).filter(o => o && !/^0+$/.test(o))); return [...S.items, ...S.canceled].filter(i => os.has(i.order) && !i.twinOf); };
+function pdfCard(){
+  const p = S.a.pdf, f = S.a.add, ok = p?.r && f?.pdf, dup = ok ? pdfDup() : [];
+  return `<label class="drop slim" id="pdf-drop"><b style="font-size:16px">引取伝票のPDFをここに入れる</b><span class="btn">${p?.busy ? '読んでいます…' : 'PDFを選ぶ'}</span><span class="k" style="flex-basis:100%">下の欄が自動で埋まります。見て、直して、追加を押してください</span>
+    <input id="pdf-in" type="file" accept=".pdf,application/pdf" hidden></label>
+  ${p?.fail ? `<div class="alert">${I.warn}<div>${esc(p.name)}：${esc(p.fail)}</div></div>` : ''}
+  ${ok ? `<div class="card stack" style="gap:10px">
+    <div class="row between" style="flex-wrap:wrap"><b>${esc(p.name)}</b><span class="pill ${p.r.warn.length || dup.length || !f.addr1 ? 'p-warn' : 'p-ok'}">${p.r.warn.length || dup.length || !f.addr1 ? '確かめてください' : '読めました'}</span></div>
+    <div class="row" style="gap:20px;flex-wrap:wrap"><span><span class="k">引取日</span><br><b>${p.r.date ? fmtDate(p.r.date) : '—'} ${esc(p.r.timing)}</b></span><span><span class="k">引取先</span><br><b>${esc(p.r.dest || '—')}</b></span><span><span class="k">引取総重量</span><br><b>${p.r.total ? kg(p.r.total) + ' kg' : '—'}</b></span></div>
+    ${p.r.warn.map(w => `<div class="alert">${I.warn}<div>${esc(w)}</div></div>`).join('')}
+    ${dup.length ? `<div class="alert">${I.warn}<div>この受注番号はもうアプリに入っています：${[...new Set(dup.map(i => `${i.order}（${fmtDate(i.date)}・${i.dest}${S.canceled.includes(i) ? '・キャンセル済み' : ''}）`))].map(esc).join('、')}<br>同じ荷物が2重にならないか確かめてください。</div></div>` : ''}
+    ${p.places.length > 1 ? `<label class="f">同じ名前の届け先が${p.places.length}か所あります<select class="inp" id="pdf-place">${p.places.map((x, i) => `<option value="${i}" ${x.addr1 === f.addr1 && x.dest === f.dest ? 'selected' : ''}>${esc(x.dest)}（${esc(x.addr1)}）</option>`).join('')}</select></label>`
+      : p.places.length ? '<div class="k">住所と電話は、アプリにある同じ会社のものを入れました。</div>' : '<div class="k"><b style="color:var(--bad)">初めての引取先です。</b>住所と電話を入れてください。次からは自動で入ります。</div>'}
+  </div>` : ''}`;
+}
 function aAdd(){
   const f = S.a.add || (S.a.add = blankAdd());
   const inp = (k, label, ph, req, type='text') => `<label class="f">${label}${req?' <span class="req">必須</span>':''}<input class="inp" data-af="${k}" type="${type}" placeholder="${esc(ph)}" value="${esc(f[k])}"></label>`;
   return `
   <div class="row between" style="flex-wrap:wrap;gap:10px"><h2>納品追加</h2><span class="k">急な追加分を入力します。データを取り込み直しても消えません。</span></div>
+  ${pdfCard()}
   <div class="card stack" style="gap:14px">
     <div class="fgrid">
-      <label class="f"><span><span id="add-day">${addDay(f.kind)}</span> <span class="req">必須</span></span><select class="inp" data-af="date"><option value="${TODAY}" ${f.date===TODAY?'selected':''}>今日 ${fmtDate(TODAY)}</option><option value="${TOMORROW}" ${f.date===TOMORROW?'selected':''}>明日 ${fmtDate(TOMORROW)}</option></select></label>
+      <label class="f"><span><span id="add-day">${addDay(f.kind)}</span> <span class="req">必須</span></span> <select class="inp" data-af="date">${f.date ? '' : '<option value="" selected>選んでください</option>'}${f.date && f.date !== TODAY && f.date !== TOMORROW ? `<option value="${f.date}" selected>${fmtDate(f.date)}</option>` : ''}<option value="${TODAY}" ${f.date===TODAY?'selected':''}>今日 ${fmtDate(TODAY)}</option><option value="${TOMORROW}" ${f.date===TOMORROW?'selected':''}>明日 ${fmtDate(TOMORROW)}</option></select></label>
       ${isShipper() ? '<div class="f">担当ドライバー<div class="k" style="padding:10px 0">運送会社が決めます</div></div>' : `<label class="f">担当ドライバー<select class="inp" data-af="driver"><option value="">あとで決める（未割り当て）</option>${S.drivers.map(d=>`<option value="${d.id}" ${f.driver===d.id?'selected':''}>${esc(d.name)}</option>`).join('')}</select></label>`}
-      <label class="f">区分<select class="inp" data-af="kind">${['納品','納品直送','宵積','引取'].map(k=>`<option ${f.kind===k?'selected':''}>${k}</option>`).join('')}</select></label>
+      <label class="f">区分<select class="inp" data-af="kind">${f.kind ? '' : '<option value="" selected>選んでください</option>'}${KINDS.map(([k, t])=>`<option value="${k}" ${f.kind===k?'selected':''}>${t}</option>`).join('')}</select></label>
+      ${addPick(f.kind) || f.pdf ? inp('kgX','付属の重さ(kg)','例 280') : ''}
     </div>
     <div class="fgrid">
       ${inp('dest','送り先名','例 株式会社 〇〇建材 第1倉庫',true)}
@@ -1456,24 +1576,35 @@ function aAdd(){
         <label class="f">数量<input class="inp" data-lf="qty" data-i="${i}" inputmode="numeric" placeholder="10" value="${esc(l.qty)}"></label>
         <label class="f">重量(kg)<input class="inp" data-lf="kg" data-i="${i}" inputmode="decimal" placeholder="16.3" value="${esc(l.kg)}"></label>
         <button class="x" data-act="delline" data-i="${i}" aria-label="この品目を消す" ${f.lines.length===1?'disabled':''}>×</button>
+        ${l.order ? `<div class="pline">受注 <b>${esc(l.order)}</b>　${[l.mat, l.color].filter(Boolean).map(x => `<b>${esc(x)}</b>`).join('　')}${l.thick ? `　板厚 ${esc(l.thick)}` : ''}${l.cs ? `　${Number(l.cs).toLocaleString()}c/s` : ''}</div>` : ''}
       </div>`).join('')}</div>
       <button class="btn" style="align-self:flex-start;min-height:40px" data-act="addline">＋ 品目を追加</button>
     </div>
-    <div class="row" style="gap:10px;flex-wrap:wrap"><button class="btn primary" data-act="saveadd">配達リストに追加する</button><button class="btn" data-act="resetadd">入力を消す</button></div>
+    <div class="row" style="gap:10px;flex-wrap:wrap"><button class="btn primary" data-act="saveadd">${addYoi(f.kind) ? '宵積み' : '配達リスト'}に追加する</button><button class="btn" data-act="resetadd">入力を消す</button></div>
   </div>`;
+}
+// 引取先の名前・住所・電話を覚えておく（次のPDFから自動で入る）。荷主様の画面からは保存しない
+function savePlace(i){
+  if (isShipper()) return;
+  const x = {dest:i.dest, code:i.code || '', addr1:i.addr1, addr2:i.addr2 || '', tel:i.tel || ''}, k = coreName(i.dest), old = S.places?.[k];
+  if (!k || (old && Object.keys(x).every(n => old[n] === x[n]))) return;
+  S.places = {...(S.places || {}), [k]:x}; if (CL()) Cloud.savePlaces(S.places);
 }
 function saveAdd(){
   const f = S.a.add; if (!f) return;
   const lines = f.lines.filter(l => l.product.trim());
+  if (!f.kind || !f.date){ toast('日付と区分を選んでください'); return; }
   if (!f.dest.trim() || !f.addr1.trim() || !lines.length){ toast('送り先名・住所・商品名（1つ以上）を入れてください'); return; }
   const n = (S.manualSeq = (S.manualSeq || 0) + 1), uid = CL() ? Cloud.newId() : `M-${n}`, order = CL() ? `手入力-${uid.slice(-4).toUpperCase()}` : `手入力-${String(n).padStart(3,'0')}`;
   const num = v => Number(String(v).replace(/[^\d.]/g,'')) || 0;
   const added = [];
-  lines.forEach((l, i) => added.push({id:`${uid}-${i+1}`, date:f.date, order, line:i+1, dest:f.dest.trim(), code:'', site:f.site.trim(), by:f.by.trim(), addr1:f.addr1.trim(), addr2:f.addr2.trim(), tel:f.tel.trim(), kind:f.kind, area:'', thick:'', color:'', product:l.product.trim(), len:num(l.len), qty:num(l.qty), kg:num(l.kg), driver:isShipper() ? '' : f.driver, status:'配送中', doneAt:'', manual:true, ...(CL() ? {manualBy:Cloud.email} : {})}));
+  const pk = addPick(f.kind), kgX = pk ? num(f.kgX) : 0;
+  lines.forEach((l, i) => added.push({id:`${uid}-${i+1}`, date:f.date, order:l.order || order, line:l.line || i+1, dest:f.dest.trim(), code:f.code || '', site:f.site.trim(), by:f.by.trim(), addr1:f.addr1.trim(), addr2:f.addr2.trim(), tel:f.tel.trim(), kind:addYoi(f.kind) ? '宵積' : f.kind, area:'', mat:l.mat || '', thick:l.thick || '', color:l.color || '', product:l.product.trim(), len:num(l.len), qty:num(l.qty), kg:num(l.kg) + (i ? 0 : kgX), ...(pk ? {pickup:true, cs:l.cs || 0, kgX:i ? 0 : kgX, src:f.pdf ? 'pdf' : ''} : {}), driver:isShipper() ? '' : f.driver, status:'配送中', doneAt:'', manual:true, ...(CL() ? {manualBy:Cloud.email} : {})}));
   S.items.push(...added); if (CL()) Cloud.setItems(added);
-  toast(`${f.dest.trim()} を${f.date===TODAY?'今日':'明日'}の${f.kind === '宵積' ? '宵積' : '配達リスト'}に追加しました`);
-  S.a.driver = 'all'; S.a.add = null;
-  if (f.kind === '宵積'){ S.a.page = 'yoi'; S.a.ydate = f.date === TODAY ? null : f.date; } else { S.a.date = f.date; S.a.page = 'board'; }
+  if (pk) savePlace(added[0]);
+  toast(`${f.dest.trim()} を${f.date===TODAY?'今日':f.date===TOMORROW?'明日':fmtDate(f.date)}の${addYoi(f.kind) ? '宵積' : '配達リスト'}に追加しました`);
+  S.a.driver = 'all'; S.a.add = null; S.a.pdf = null;
+  if (addYoi(f.kind)){ S.a.page = 'yoi'; S.a.ydate = f.date === TODAY ? null : f.date; } else { S.a.date = f.date; S.a.page = 'board'; }
 }
 
 // 取り込むファイルの列。NEED＝これがないと取り込めない（ない行はキャンセルになるので、列が欠けたファイルは止める）
@@ -1749,7 +1880,19 @@ function bindInputs(){
     S.d.form[n] = ['meter','liters'].includes(n) ? (Number(el.value.replace(/[^\d.]/g,'')) || null) : el.value;
     if (S.d.screen?.kind === '給油'){ const me2 = drv(S.me); const last = S.fuels.filter(r=>r.vehicle===me2.vehicle).sort((a,b)=>b.date.localeCompare(a.date))[0]; const prev = last ? last.meter : (S.vehicles.find(v=>v.no===me2.vehicle)?.meter ?? 0); const dist = S.d.form.meter ? S.d.form.meter - prev : 0; document.getElementById('c-dist').textContent = dist > 0 ? dist.toLocaleString() : '—'; document.getElementById('c-eff').textContent = dist > 0 && S.d.form.liters ? (dist / S.d.form.liters).toFixed(2) : '—'; }
   }; });
-  document.querySelectorAll('[data-assign]').forEach(sel => sel.onchange = () => { const ch = S.items.filter(it => stopKey(it) === sel.dataset.assign); ch.forEach(it => it.driver = sel.value); if (CL()) Cloud.updateItems(ch, ['driver']); toast(sel.value ? `${drv(sel.value).name}さんに割り当てました` : '割り当てを外しました'); render(); });
+  document.querySelectorAll('[data-split]').forEach(sel => sel.onchange = () => { splitTwo(sel.dataset.split, sel.value); render(); });
+  document.querySelectorAll('[data-assign]').forEach(sel => sel.onchange = () => { const ch = S.items.filter(inStop(sel.dataset.assign));
+    if (sel.value && ch.some(it => isPick(it) && twinOf(it)?.driver === sel.value)){ toast('もう1台と同じ人です。別の人を選んでください'); render(); return; }
+    ch.forEach(it => it.driver = sel.value); if (CL()) Cloud.updateItems(ch, ['driver']); toast(sel.value ? `${drv(sel.value).name}さんに割り当てました` : '割り当てを外しました'); render(); });
+  const pd = document.getElementById('pdf-drop'), pi = document.getElementById('pdf-in'), pp = document.getElementById('pdf-place');
+  if (pd && pi){
+    const go = fs => { if (!fs.length) return; if (fs.length > 1) toast('PDFは1枚ずつ入れてください（1枚目を読みます）'); takePDF(fs[0]); };
+    pi.onchange = () => go([...pi.files]);
+    pd.addEventListener('dragover', e => { e.preventDefault(); pd.classList.add('over'); });
+    pd.addEventListener('dragleave', () => pd.classList.remove('over'));
+    pd.addEventListener('drop', e => { e.preventDefault(); pd.classList.remove('over'); go([...e.dataTransfer.files]); });
+  }
+  if (pp) pp.onchange = () => { usePlace(S.a.pdf.places[Number(pp.value)]); render(); };
   const drop = document.getElementById('drop'), ci = document.getElementById('csv-in');
   if (drop && ci){
     const take = async f => { if (!f || S.a.importResult?.busy) return; S.a.importResult = await readCSV(f); render(); };
@@ -1792,7 +1935,7 @@ app.addEventListener('change', e => { const el = e.target;
     if (f.day !== TODAY && f.meter === cur) f.meter = null; else if (f.day === TODAY && !f.meter) f.meter = cur;
     render(); return; }
   if (el.id === 'board-date'){ if (yoiPage()) S.a.ydate = el.value; else S.a.date = el.value; S.a.cx = null; render(); return; }
-  if (el.id === 'rec-driver'){ S.a.recDriver = el.value; render(); return; } if (el.dataset.af && S.a.add){ S.a.add[el.dataset.af] = el.value; if (el.dataset.af === 'kind') document.getElementById('add-day').textContent = addDay(el.value); } });
+  if (el.id === 'rec-driver'){ S.a.recDriver = el.value; render(); return; } if (el.dataset.af && S.a.add){ S.a.add[el.dataset.af] = el.value; if (el.dataset.af === 'kind'){ const f = S.a.add; if (f.pdf?.date) f.date = f.kind === '朝一' ? dayBefore(f.pdf.date) : f.pdf.date; render(); } } });
 // 日付のプルダウンを開いたまま放っておくと、新しい配送状況が画面に出てこないので、30秒で選択を外す
 app.addEventListener('focusin', e => { const el = e.target; if (el.id === 'board-date') setTimeout(() => { if (document.activeElement === el) el.blur(); }, 30000); });
 document.getElementById('me-wrap').addEventListener('click', e => {
@@ -1869,10 +2012,10 @@ app.addEventListener('click', e => {
   else if (a === 'clearsign'){ S.d.form.signed = false; S.d.form.signData = null; }
   else if (a === 'docomplete'){
     const t = S.d.form.time || now(); let name = '';
-    const ch = S.items.filter(it => stopKey(it) === b.dataset.key); ch.forEach(it => { it.status = '完了'; it.doneAt = t; name = it.dest; }); if (CL()) Cloud.updateItems(ch, ['status','doneAt']);
+    const ch = S.items.filter(inStop(b.dataset.key)).filter(it => it.status !== '完了'); ch.forEach(it => { it.status = '完了'; it.doneAt = t; name ||= it.dest; }); if (CL()) Cloud.updateItems(ch, ['status','doneAt']);
     S.d.screen = null; S.d.form = {}; toast(`${name} を完了にしました（${t}）`);
   }
-  else if (a === 'undo'){ const ch = S.items.filter(it => stopKey(it) === b.dataset.key); ch.forEach(it => { it.status = '配送中'; it.doneAt = ''; }); if (CL()) Cloud.updateItems(ch, ['status','doneAt']); toast('完了を取り消しました'); }
+  else if (a === 'undo'){ const ch = S.items.filter(inStop(b.dataset.key)); ch.forEach(it => { it.status = '配送中'; it.doneAt = ''; }); if (CL()) Cloud.updateItems(ch, ['status','doneAt']); toast('完了を取り消しました'); }
   else if (a === 'back'){ goBack(); }
   else if (a === 'form'){ S.d.form = b.dataset.kind==='報告' ? {type:'トラブル', photos:[]} : {health:'良好', check:'良好'}; if (b.dataset.kind === '出庫'){ const lb = lastBack(drv(S.me).vehicle); if (lb?.meter) S.d.form.meter = Number(lb.meter); } S.d.screen = {type:'form', kind:b.dataset.kind}; }
   else if (a === 'opt'){ S.d.form[b.dataset.name] = b.dataset.val; }
@@ -1917,7 +2060,7 @@ app.addEventListener('click', e => {
     if (b.dataset.page !== S.a.page && ['board','yoi'].includes(b.dataset.page)){ S.a.driver = 'all'; if (b.dataset.page === 'yoi') S.a.ydate = null; }
     if (b.dataset.page === 'add' && S.a.add && !S.a.add.dest && !S.a.add.lines.some(l => l.product)) S.a.add = null;   // まだ何も書いていなければ、新しく始める
     if (b.dataset.yoi) Object.assign(S.a.add || (S.a.add = blankAdd()), {kind:'宵積', date:TODAY});   // 宵積み状況からの追加は、宵積・今日積む分から始める
-    S.a.page = b.dataset.page; S.a.confirmDel = null; S.a.cx = null; if (S.a.page === 'import' && S.a.importResult?.applied) S.a.importResult = null; }
+    S.a.page = b.dataset.page; S.a.confirmDel = null; S.a.split = null; S.a.cx = null; if (S.a.page === 'import' && S.a.importResult?.applied) S.a.importResult = null; }
   else if (a === 'rectab'){ S.a.recTab = b.dataset.t; }
   else if (a === 'stamp'){ doStamp(b.dataset.coll, [b.dataset.id], true); }
   else if (a === 'unstamp'){ doStamp(b.dataset.coll, [b.dataset.id], false); }
@@ -1934,7 +2077,7 @@ app.addEventListener('click', e => {
   else if (a === 'mspan'){ S.a.maintSpan = b.dataset.s; }
   else if (a === 'addline'){ S.a.add.lines.push({product:'', len:'', qty:'', kg:''}); }
   else if (a === 'delline'){ S.a.add.lines.splice(Number(b.dataset.i), 1); }
-  else if (a === 'resetadd'){ S.a.add = blankAdd(); }
+  else if (a === 'resetadd'){ S.a.add = blankAdd(); S.a.pdf = null; }
   else if (a === 'saveadd'){ saveAdd(); }
   else if (a === 'cxask'){ S.a.cx = {kind:b.dataset.kind, v:b.dataset.v}; }
   else if (a === 'cxno'){ S.a.cx = null; }
@@ -1943,7 +2086,10 @@ app.addEventListener('click', e => {
   else if (a === 'cxoff'){ cxOff(b.dataset.id); }
   else if (a === 'askdel'){ S.a.confirmDel = b.dataset.key; }
   else if (a === 'canceldel'){ S.a.confirmDel = null; }
-  else if (a === 'delmanual'){ const before = S.items.length; const del = S.items.filter(it => it.manual && stopKey(it) === b.dataset.key); if (CL()) Cloud.deleteItems(del.map(it => it.id)); S.items = S.items.filter(it => !del.includes(it)); S.a.confirmDel = null; toast(`手入力の品目 ${before - S.items.length}件を削除しました`); }
+  else if (a === 'delmanual'){ const before = S.items.length; const hit = S.items.filter(it => it.manual && inStop(b.dataset.key)(it)), ids = new Set(hit.flatMap(it => [it.id, isPick(it) && twinOf(it)?.id])), del = S.items.filter(it => ids.has(it.id)); if (CL()) Cloud.deleteItems(del.map(it => it.id)); S.items = S.items.filter(it => !del.includes(it)); S.a.confirmDel = null; toast(`手入力の品目 ${before - S.items.length}件を削除しました`); }
+  else if (a === 'split2'){ S.a.split = b.dataset.key; }
+  else if (a === 'splitno'){ S.a.split = null; }
+  else if (a === 'unsplit'){ unsplit(b.dataset.key); }
   else if (a === 'bopen'){ if (b.tagName === 'TR' && e.target.closest('select,input,textarea,a,label')) return;   // ドライバーの選択などは開け閉めしない
     const o = S.a.open || (S.a.open = new Set()), k = b.dataset.key; o.has(k) ? o.delete(k) : o.add(k); }
   else if (a === 'afilter'){ if (e.target.closest('a[href^="tel:"]')) return;   // 電話番号を押したときは電話だけ
