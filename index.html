@@ -602,7 +602,8 @@ const licenseState = d => { if (!d.license) return null; const diff = (new Date(
    納品・直送・引取：納期＝届ける日
    宵積　　　　　　：納期＝積む日。届けるのは次の配送日（18日のファイルの宵積は、18日に積んで19日に着く）
    次の配送日＝データにある次の納期。まだなければ翌日（翌日を過ぎても次のデータがなければ、今日） */
-const isYoi = it => it.kind === '宵積';
+// 区分に「宵」が入っていれば宵積（宵積・宵積直送・宵積み など。Excelに新しい書き方が増えても拾えるように、完全一致では見ない）
+const yoiKind = k => /宵/.test(k || ''), isYoi = it => yoiKind(it.kind);
 /* 引取：伝票の「納品時」＝区分は引取（その日の配達リストに出る）、「朝一」＝区分は宵積で、引取の印（pickup）が付く（前の配送日の宵積みに出る）
    引取は、ラベルの照合の対象にしない */
 const isPick = it => it.kind === '引取' || it.pickup === true;
@@ -672,20 +673,20 @@ function companyOf(name){
   }
   return '';
 }
-function stopKey(it){ const a = (it.addr1 || '').normalize('NFKC').replace(/\s/g, ''); return `${it.date}|${it.kind === '宵積' ? '宵積' : '納品'}|${it.driver ?? it.driverName ?? ''}|${companyOf(it.dest)}|${a || it.dest}`; }
+function stopKey(it){ const a = (it.addr1 || '').normalize('NFKC').replace(/\s/g, ''); return `${it.date}|${isYoi(it) ? '宵積' : '納品'}|${it.driver ?? it.driverName ?? ''}|${companyOf(it.dest)}|${a || it.dest}`; }
 const orderStops = list => { const done = list.filter(s=>s.done), open = list.filter(s=>!s.done); return [...open, ...done]; };
 function progress(date, id){ const st = stopsOf(date, id); const d = st.filter(s=>s.done); return {total:st.length, done:d.length, kgLeft:st.filter(s=>!s.done).reduce((a,s)=>a+s.kg,0), kgAll:st.reduce((a,s)=>a+s.kg,0)}; }
 const mapUrl = s => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(s.addr1)}`;
 const PICKP = '<span class="pill p-acc">引取</span>';
 // 届け先の区分の印。引取が入っていれば「納品」と「引取」の両方を出す
-const stopPills = s => !hasPick(s) ? kindPill(s.kind) : `${s.items.some(isYoi) ? kindPill('宵積') : ''}${picksOf(s).length < s.items.length ? '<span class="pill p-ok">納品</span>' : ''}${PICKP}${picksOf(s).some(isYoi) ? '<span class="pill p-warn">朝一</span>' : ''}${mateOf(s) ? '<span class="pill p-info">2台</span>' : ''}`;
+const stopPills = s => !hasPick(s) ? kindPill(s.kind) : `${s.items.some(isYoi) ? kindPill(s.items.find(i => isYoi(i) && /直送/.test(i.kind)) ? '宵積直送' : '宵積') : ''}${picksOf(s).length < s.items.length ? '<span class="pill p-ok">納品</span>' : ''}${PICKP}${picksOf(s).some(isYoi) ? '<span class="pill p-warn">朝一</span>' : ''}${mateOf(s) ? '<span class="pill p-info">2台</span>' : ''}`;
 const kindText = s => !hasPick(s) ? s.kind : [...new Set(s.items.map(i => isPick(i) ? (isYoi(i) ? '引取（朝一）' : '引取') : i.kind))].join('・');
 // 重さの欄。納品と引取が両方あるときは分けて出す
 const stopWt = s => { const p = picksOf(s); return p.length && p.length < s.items.length ? `<span class="wt two"><small>納品</small>${kg(s.kg - sumKg(p))}<small>引取</small>${kg(sumKg(p))}<small>kg・${s.items.length}品目</small></span>` : `<span class="wt">${kg(s.kg)}<small>kg・${s.items.length}品目</small></span>`; };
-const kindPill = k => k === '宵積' ? '<span class="pill p-info">宵積</span>' : k === '引取' ? '<span class="pill p-acc">引取</span>' : /直送/.test(k||'') ? '<span class="pill p-muted">直送</span>' : '';
+const kindPill = k => yoiKind(k) ? `<span class="pill p-info">宵積</span>${/直送/.test(k) ? '<span class="pill p-muted">直送</span>' : ''}` : k === '引取' ? '<span class="pill p-acc">引取</span>' : /直送/.test(k||'') ? '<span class="pill p-muted">直送</span>' : '';
 
 /* ---------- 積み込みの照合（ラベル照合） ----------
-   納品＝今日の納期で、送り区分が宵積・引取以外（引取は、朝一の分も照合しない）
+   納品＝今日の納期で、送り区分が宵積（宵積直送なども）・引取以外（引取は、朝一の分も照合しない）
    宵積＝今日の納期で、送り区分が宵積（今日積んで、次の配送日に届ける分）
    どちらも0時に次の日の分へ切り替わる。明日の分は、先に取り込まれても0時までは出さない
    運行アプリで振り分けた担当（item.driver）が、そのまま照合の対象になる */
