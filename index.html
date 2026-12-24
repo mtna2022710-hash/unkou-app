@@ -825,10 +825,10 @@ const matColor = it => it.mat || it.color ? `<span class="mc">${[it.mat, it.colo
 // 届け先の商品の一覧（受注ごと）。スマホの届け先画面と配送状況で同じものを使う
 // cx＝荷主様のキャンセルのボタンを出す
 const stopItems = (s, cx) => {
-  const off = S.canceled.filter(inStop(s.key)), row = (it, x) => `<div class="it ${x ? 'cxl' : ''}"><span class="ln">${it.line}</span><span><span class="pn">${esc(it.product)}</span>${matColor(it)}<span class="spec" style="display:block">${[it.thick, it.len?`長さ ${Number(it.len).toLocaleString()}mm`:''].filter(Boolean).map(esc).join('・')}</span>${x ? '<span class="pill p-bad">キャンセル</span>' : cx ? cxBtn('item', it.id, [it], 'キャンセル') : ''}</span><span class="q">${Number(it.qty).toLocaleString()}${it.cs ? `<small>${Number(it.cs).toLocaleString()}c/s</small>` : ''}<small>${kg(it.kg - (it.kgX || 0))}kg</small>${it.kgX ? `<small>＋付属 ${kg(it.kgX)}kg</small>` : ''}</span></div>`;
+  const off = S.canceled.filter(inStop(s.key)), row = (it, x) => `<div class="it ${x ? 'cxl' : ''}"><span class="ln">${it.line}</span><span><span class="pn">${esc(it.product)}</span>${matColor(it)}<span class="spec" style="display:block">${[it.thick, it.len?`長さ ${Number(it.len).toLocaleString()}mm`:''].filter(Boolean).map(esc).join('・')}</span>${x ? '<span class="pill p-bad">キャンセル</span>' : ''}</span><span class="q">${Number(it.qty).toLocaleString()}${it.cs ? `<small>${Number(it.cs).toLocaleString()}c/s</small>` : ''}<small>${kg(it.kg - (it.kgX || 0))}kg</small>${it.kgX ? `<small>＋付属 ${kg(it.kgX)}kg</small>` : ''}</span></div>`;
   const block = (items, off) => [...new Set([...items, ...off].map(i => i.order))].map(o => { const its = items.filter(i=>i.order===o), xs = off.filter(i=>i.order===o), f0 = its[0] || xs[0]; return `
   <div class="items">
-    <div class="oh"><span>受注 <b class="on">${esc(o)}</b>${f0.dest!==s.dest?`・${esc(f0.dest.replace(s.dest,'').trim() || f0.dest)}`:''}${f0.site?`・${esc(f0.site)}`:''}${f0.by?`・${esc(f0.by)}`:''}${cx && its.length > 1 ? `<br>${cxBtn('order', s.key + '\n' + o, its, 'この受注をキャンセル')}` : ''}</span><span>${kg(its.reduce((a,b)=>a+Number(b.kg||0),0))} kg</span></div>
+    <div class="oh"><span>受注 <b class="on">${esc(o)}</b>${f0.dest!==s.dest?`・${esc(f0.dest.replace(s.dest,'').trim() || f0.dest)}`:''}${f0.site?`・${esc(f0.site)}`:''}${f0.by?`・${esc(f0.by)}`:''}${cx && cxAble(its).length ? `<br>${cxBtn('order', s.key + '\n' + o, its, 'この受注をキャンセル')}` : ''}</span><span>${kg(its.reduce((a,b)=>a+Number(b.kg||0),0))} kg</span></div>
     ${its.map(it => row(it)).join('')}${xs.map(it => row(it, true)).join('')}
   </div>`; }).join('');
   if (!hasPick(s)) return block(s.items, off);
@@ -836,10 +836,10 @@ const stopItems = (s, cx) => {
   const part = (name, items, off) => items.length || off.length ? `<div class="part"><div class="sec"><span>${name}</span><small>${items.length}品目・${kg(sumKg(items))} kg</small></div><div class="pbox">${block(items, off)}</div></div>` : '';
   return part('納品', s.items.filter(i => !isPick(i)), off.filter(i => !isPick(i))) + part(picksOf(s).some(isYoi) ? '引取（朝一）' : '引取', picksOf(s), off.filter(isPick));
 };
-/* ---------- キャンセル（荷主様だけ）：届け先ごと・受注番号ごと・商品ごと ----------
+/* ---------- キャンセル（荷主様だけ）：届け先ごと・受注番号ごと（商品ごとは使わないので無くした） ----------
    手入力の分（納品追加）は今までどおり「手入力分を削除」で消す。届け終わった分はキャンセルできない */
 const cxAble = its => its.filter(i => !i.manual && i.status !== '完了');
-const cxList = (kind, v) => { const [k, o] = v.split('\n'); return cxAble(S.items.filter(i => kind === 'item' ? i.id === v : inStop(k)(i) && (kind !== 'order' || i.order === o))); };
+const cxList = (kind, v) => { const [k, o] = v.split('\n'); return cxAble(S.items.filter(i => inStop(k)(i) && (kind !== 'order' || i.order === o))); };
 function cxBtn(kind, v, its, label){
   const n = cxAble(its).length; if (!n) return '';
   const id = `data-kind="${kind}" data-v="${esc(v)}"`, on = S.a.cx && S.a.cx.kind === kind && S.a.cx.v === v;
