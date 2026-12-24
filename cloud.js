@@ -192,7 +192,7 @@ function setDates(first) {
   const changed = t !== A.TODAY;
   if (!first && changed && LabelCheck.isOpen()) return;   // カメラで照合している途中は、日付が変わってもリストを入れ替えない（閉じたら dayCheck で変わる）
   A.setDates(t, tm);
-  if (first || changed) { A.S.d.date = t; A.S.a.date = t; A.S.a.ydate = null; if (A.S.a.add && A.S.a.add.date < t) A.S.a.add.date = t; }
+  if (first || changed) { A.S.d.date = t; A.S.a.date = t; if (first) A.S.a.ydate = null; if (A.S.a.add && A.S.a.add.date < t) A.S.a.add.date = t; }
 }
 // 開きっぱなしで日付が変わったら、今日・明日を進める（データが動かないと届かないので、自分で時計を見る）
 function dayCheck() {

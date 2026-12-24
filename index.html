@@ -428,7 +428,7 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 <script src="firebase-config.js?v=1"></script>
 <script src="xls.js?v=1"></script>
 <script src="pickup.js?v=1"></script>
-<script src="cloud.js?v=28"></script>
+<script src="cloud.js?v=29"></script>
 <script>
 (() => {
 // 試作のダミーデータは 11/25 の想定。本物のCSVを取り込んだら、本当の今日の日付で動く（useRealDates）
@@ -1429,14 +1429,17 @@ function pastDays(yoi){
 }
 // 配送状況の右上：今日・明日・過去2週間を1つにまとめた日付のプルダウン
 // 「配送状況」と「宵積み状況」は同じ画面を使う（2026-12-25 本人の決定：宵積・宵積直送は、届ける日も宵積み状況だけに出す）
-// 宵積み状況＝その日に積んだ宵積（最初は今日積む分。今日届ける分＝前の配送日に積んだ分へは、上のボタンで切り替える）
+// 宵積み状況＝右上の日付に積む宵積。最初は前の日（前の配送日）に積んだ分＝今日届ける分。
+// 日付を選んだら、選び直すまで動かさない（配送状況と行き来しても、0時を過ぎても。S.a.ydate＝選んだ日、空なら最初の日）
 // 配送状況＝その日に届ける分のうち、宵積を除いたもの。ドライバーのスマホの「納品」には、前の日に積んだ宵積も入る
 const yoiPage = () => S.a.page === 'yoi';
-const boardDate = (y = yoiPage()) => y ? (S.a.ydate || TODAY) : S.a.date;
+const boardDate = (y = yoiPage()) => y ? (S.a.ydate || yoiFirst()) : S.a.date;
 const onBoard = (x, y = yoiPage()) => isYoi(x) === !!y;
 const boardStops = (date, y = yoiPage()) => y ? yoiStops(date) : stopsOf(date, undefined, i => onBoard(i, false));
 // もう積んで、これから届ける（今日届ける）宵積の、積んだ日。なければ空
 const yoiOut = () => [...S.items, ...S.canceled].filter(i => isYoi(i) && i.date < TODAY && dueOf(i) >= TODAY).map(i => i.date).sort().at(-1) || '';
+const YDAY = () => { const d = new Date(TODAY + 'T00:00:00'); d.setDate(d.getDate() - 1); return `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}`; };
+const yoiFirst = () => yoiOut() || YDAY();   // 月曜なら、土曜や金曜に積んだ分
 // 宵積の積み込みの照合：全部の行がそろった件数を出す
 const loadedRows = s => { if (!s.driver || s.date !== TODAY) return 0; const t = tallyOf('yoizumi', s.driver); return s.items.filter(r => !isPick(r) && ['done','over'].includes(LabelCheck.stateOf(r, t))).length; };
 const manName = s => s.items.filter(i => i.manual).every(isPick) ? '引取' : s.items.some(i => i.manual && isPick(i)) ? '手入力分と引取' : '手入力分';
@@ -1465,11 +1468,11 @@ function splitUI(s){
     : `<button class="mini" style="margin-top:6px" data-act="split2" data-key="${esc(s.key)}">${ps.length < s.items.length ? '引取を' : ''}2台に分ける</button>`;
 }
 function datePick(date){
-  const days = pastDays(yoiPage()), op = (x, t) => `<option value="${x}" ${x === date ? 'selected' : ''}>${t}${fmtDate(x)}</option>`;
+  const yd = yoiPage() ? YDAY() : '', days = pastDays(yoiPage()).filter(x => x !== yd), op = (x, t) => `<option value="${x}" ${x === date ? 'selected' : ''}>${t}${fmtDate(x)}</option>`;
   // 明日より先の分（日付が先の引取など）も選べるようにする
   const later = [...new Set(S.items.filter(i => i.date > TOMORROW && isYoi(i) === yoiPage()).map(i => i.date))].sort();
-  const other = date !== TODAY && date !== TOMORROW && !days.includes(date) && !later.includes(date) ? op(date, '') : '';
-  return `<select id="board-date" class="${date === TODAY ? '' : 'moved'}" aria-label="${yoiPage() ? '宵積み状況' : '配送状況'}の日付">${op(TODAY, '今日 ')}${op(TOMORROW, '明日 ')}${other}${later.length ? `<optgroup label="この先">${later.map(x => op(x, '')).join('')}</optgroup>` : ''}${days.length ? `<optgroup label="過去2週間">${days.map(x => op(x, '')).join('')}</optgroup>` : ''}</select>`;
+  const other = date !== yd && date !== TODAY && date !== TOMORROW && !days.includes(date) && !later.includes(date) ? op(date, '') : '';
+  return `<select id="board-date" class="${date === (yd ? yoiFirst() : TODAY) ? '' : 'moved'}" aria-label="${yoiPage() ? '宵積み状況' : '配送状況'}の日付">${yd ? op(yd, '昨日 ') : ''}${op(TODAY, '今日 ')}${op(TOMORROW, '明日 ')}${other}${later.length ? `<optgroup label="この先">${later.map(x => op(x, '')).join('')}</optgroup>` : ''}${days.length ? `<optgroup label="過去2週間">${days.map(x => op(x, '')).join('')}</optgroup>` : ''}</select>`;
 }
 /* ---------- 検索（荷主様だけ）：受注番号と得意先名（送り先名） ----------
    全角・半角、ひらがな・カタカナ、空白、株式会社などのちがいは気にしない */
@@ -1501,19 +1504,13 @@ function qElse(q, date, yoi){
   const ks = [...m.keys()].sort(), next = ks.filter(k => k.slice(0, 10) >= TODAY), list = [...next, ...ks.filter(k => k.slice(0, 10) < TODAY).reverse()];
   return list.length ? `<div class="row" style="gap:8px;flex-wrap:wrap"><span class="k">ほかの所にもあります</span>${list.slice(0, 6).map(k => { const [d, y] = k.split('|'); return `<button class="chip" data-act="qjump" data-date="${d}" data-y="${y}">${fmtDate(d)} ${y ? '宵積み状況' : '配送状況'} ${m.get(k).size}件</button>`; }).join('')}${list.length > 6 ? `<span class="k">ほか${list.length - 6}日</span>` : ''}</div>` : '';
 }
-// 宵積み状況の上のボタン：今日届ける分（もう積んだ分・完了した件数）と、今日積む分
-function yoiTabs(out, date){
-  const o = yoiStops(out), n = yoiStops(TODAY).length, due = dueOf({kind:'宵積', date:out}), b = (d, t) => `<button data-act="qjump" data-date="${d}" data-y="1" aria-pressed="${d === date}">${t}</button>`;
-  return `<div class="seg" role="group" aria-label="届ける分と積む分の切替" style="align-self:flex-start;max-width:100%">${b(out, `${due === TODAY ? '今日' : `${fmtDate(due)}に`}届ける分 ${o.filter(s => s.done).length}/${o.length}件`)}${b(TODAY, `今日積む分 ${n}件`)}</div>`;
-}
 function aBoard(){
   const yoi = yoiPage(), date = boardDate(), past = (yoi ? dueOf({kind:'宵積', date}) : date) < TODAY, tonight = yoi && date >= TODAY;   // tonight＝これから積む宵積。前の日に積んだ宵積は、届ける日が過ぎるまで past にしない
-  const all = boardStops(date), ys = yoi ? [] : stopsOf(date, undefined, isYoi), out = yoi ? yoiOut() : '';   // ys＝この日に届ける宵積（宵積み状況のほうに出す分）
+  const all = boardStops(date), ys = yoi ? [] : stopsOf(date, undefined, isYoi);   // ys＝この日に届ける宵積（宵積み状況のほうに出す分）
   const unassigned = all.filter(s=>!s.driver).length;
   return `
   <div class="row between" style="flex-wrap:wrap;gap:10px"><div class="row" style="gap:12px;flex-wrap:wrap"><h2>${yoi ? '宵積み状況' : '配送状況'}</h2><button class="btn primary" style="min-height:38px;padding:6px 14px" data-act="apage" data-page="add" ${yoi ? 'data-yoi="1"' : ''}>＋ ${yoi ? '宵積追加' : '納品追加'}</button></div>
     ${datePick(date)}</div>
-  ${out ? yoiTabs(out, date) : ''}
   ${yoi ? `<div class="k">${fmtDate(date)} に積${date < TODAY ? 'んだ' : 'む'}宵積（${tonight ? '次の配送日に届ける分' : `${fmtDate(dueOf({kind:'宵積', date}))} に届ける分`}）</div>` : ys.length ? `<div class="k">この日に届ける宵積 ${ys.length}件${date <= TODAY ? `（完了 ${ys.filter(s => s.done).length}件）` : ''}は <button class="mini-link" style="font-size:inherit" data-act="qjump" data-date="${ys[0].date}" data-y="1">宵積み状況</button> にあります</div>` : ''}
   <div class="dcards">
     ${S.drivers.map(d => { const mine = all.filter(s => s.driver === d.id), left = mine.filter(s => tonight && needRows(s) ? loadedRows(s) < needRows(s) : !s.done), p = {total:mine.length, done:mine.length - left.length, kg:left.reduce((a,s) => a + s.kg, 0)}, lic =   /* これから積む宵積は、照合が済んだ件数と、まだの分の重さ */ isShipper() ? null : licenseState(d);   /* 免許の期限は社内の話なので、荷主様には出さない */ return `
@@ -1667,7 +1664,7 @@ function saveAdd(){
   if (pk) savePlace(added[0]);
   toast(`${f.dest.trim()} を${f.date===TODAY?'今日':f.date===TOMORROW?'明日':fmtDate(f.date)}の${addYoi(f.kind) ? '宵積' : '配達リスト'}に追加しました`);
   S.a.driver = 'all'; S.a.add = null; S.a.pdf = null;
-  if (addYoi(f.kind)){ S.a.page = 'yoi'; S.a.ydate = f.date === TODAY ? null : f.date; } else { S.a.date = f.date; S.a.page = 'board'; }
+  if (addYoi(f.kind)){ S.a.page = 'yoi'; S.a.ydate = f.date; } else { S.a.date = f.date; S.a.page = 'board'; }
 }
 
 // 取り込むファイルの列。NEED＝これがないと取り込めない（ない行はキャンセルになるので、列が欠けたファイルは止める）
@@ -2129,7 +2126,7 @@ app.addEventListener('click', e => {
   else if (a === 'readchat'){ const list = b.closest('.chat').querySelector('.chat-list'), line = list.querySelector('.new-line'); if (line) list.scrollTo({top: line.offsetTop - list.offsetTop - 8, behavior:'smooth'}); readChat(chatMe()); return; }
   else if (a === 'copy'){ const t = b.dataset.text; navigator.clipboard?.writeText(t).then(()=>toast('電話番号をコピーしました'), ()=>toast(t)); return; }
   else if (a === 'apage'){
-    if (b.dataset.page !== S.a.page && ['board','yoi'].includes(b.dataset.page)){ S.a.driver = 'all'; S.a.q = ''; qAuto(); if (b.dataset.page === 'yoi') S.a.ydate = null; }
+    if (b.dataset.page !== S.a.page && ['board','yoi'].includes(b.dataset.page)){ S.a.driver = 'all'; S.a.q = ''; qAuto(); }
     if (b.dataset.page === 'add' && S.a.add && !S.a.add.dest && !S.a.add.lines.some(l => l.product)) S.a.add = null;   // まだ何も書いていなければ、新しく始める
     if (b.dataset.yoi) Object.assign(S.a.add || (S.a.add = blankAdd()), {kind:'宵積', date:TODAY});   // 宵積み状況からの追加は、宵積・今日積む分から始める
     S.a.page = b.dataset.page; S.a.confirmDel = null; S.a.split = null; S.a.cx = null; if (S.a.page === 'import' && S.a.importResult?.applied) S.a.importResult = null; }
