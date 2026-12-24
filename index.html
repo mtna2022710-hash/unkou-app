@@ -855,7 +855,7 @@ function cxBtn(kind, v, its, label){
   return on ? `<span class="row cxask" style="gap:6px;flex-wrap:wrap"><button class="mini cxgo" data-act="cxgo" ${id}>${n}件をキャンセルする</button><button class="mini" data-act="cxno">やめる</button></span>` : `<button class="mini cx" data-act="cxask" ${id}>${label}</button>`;
 }
 // 配送状況の下：その日のキャンセル（誰が・いつ）。荷主様だけ元に戻せる
-const cxOn = (date, yoi) => S.canceled.filter(i => yoi ? isYoi(i) && i.date === date : dueOf(i) === date && onBoard(i, date, false));
+const cxOn = (date, yoi) => S.canceled.filter(i => yoi ? isYoi(i) && i.date === date : !isYoi(i) && i.date === date);
 function cxBoard(date, yoi, past){
   const q = boardQ(), xs = cxOn(date, yoi).filter(i => !q || qHit(i, q)); if (!xs.length) return '';
   const can = isShipper() && !past, g = new Map();
@@ -1425,15 +1425,18 @@ const PAST_DAYS = 14;
 function pastDays(yoi){
   const d = new Date(TODAY + 'T00:00:00'); d.setDate(d.getDate() - PAST_DAYS);
   const from = `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}`;
-  return [...new Set([...S.items, ...S.canceled].filter(i => !yoi || isYoi(i)).map(i => yoi ? i.date : dueOf(i)))].filter(x => x >= from && x < TODAY).sort().reverse();
+  return [...new Set([...S.items, ...S.canceled].filter(i => onBoard(i, yoi)).map(i => i.date))].filter(x => x >= from && x < TODAY).sort().reverse();
 }
 // 配送状況の右上：今日・明日・過去2週間を1つにまとめた日付のプルダウン
-// 「配送状況」と「宵積み状況」は同じ画面を使う。宵積み状況＝その日に積む宵積だけ（最初は今日積む分）
-// 配送状況＝その日に届ける分（前の日に積んだ宵積も入る。ドライバーの「納品」と同じ）。明日から先は宵積を除く
+// 「配送状況」と「宵積み状況」は同じ画面を使う（2026-12-25 本人の決定：宵積・宵積直送は、届ける日も宵積み状況だけに出す）
+// 宵積み状況＝その日に積んだ宵積（最初は今日積む分。今日届ける分＝前の配送日に積んだ分へは、上のボタンで切り替える）
+// 配送状況＝その日に届ける分のうち、宵積を除いたもの。ドライバーのスマホの「納品」には、前の日に積んだ宵積も入る
 const yoiPage = () => S.a.page === 'yoi';
 const boardDate = (y = yoiPage()) => y ? (S.a.ydate || TODAY) : S.a.date;
-const onBoard = (x, date, y = yoiPage()) => y ? isYoi(x) : date <= TODAY || !isYoi(x);
-const boardStops = (date, y = yoiPage()) => y ? yoiStops(date) : stopsOf(date, undefined, i => onBoard(i, date, y));
+const onBoard = (x, y = yoiPage()) => isYoi(x) === !!y;
+const boardStops = (date, y = yoiPage()) => y ? yoiStops(date) : stopsOf(date, undefined, i => onBoard(i, false));
+// もう積んで、これから届ける（今日届ける）宵積の、積んだ日。なければ空
+const yoiOut = () => [...S.items, ...S.canceled].filter(i => isYoi(i) && i.date < TODAY && dueOf(i) >= TODAY).map(i => i.date).sort().at(-1) || '';
 // 宵積の積み込みの照合：全部の行がそろった件数を出す
 const loadedRows = s => { if (!s.driver || s.date !== TODAY) return 0; const t = tallyOf('yoizumi', s.driver); return s.items.filter(r => !isPick(r) && ['done','over'].includes(LabelCheck.stateOf(r, t))).length; };
 const manName = s => s.items.filter(i => i.manual).every(isPick) ? '引取' : s.items.some(i => i.manual && isPick(i)) ? '手入力分と引取' : '手入力分';
@@ -1492,21 +1495,26 @@ function qElse(q, date, yoi){
   if (q.length < 2) return '';
   const m = new Map();
   [...S.items, ...S.canceled].filter(i => qHit(i, q)).forEach(i => {
-    const due = dueOf(i); if (yoi ? isYoi(i) && i.date === date : due === date && onBoard(i, date, false)) return;
-    const y = !onBoard(i, due, false), d = y ? i.date : due, k = `${d}|${y ? 1 : ''}`;
+    const y = isYoi(i), k = `${i.date}|${y ? 1 : ''}`; if (y === yoi && i.date === date) return;
     (m.get(k) || m.set(k, new Set()).get(k)).add(stopKey(i));
   });
   const ks = [...m.keys()].sort(), next = ks.filter(k => k.slice(0, 10) >= TODAY), list = [...next, ...ks.filter(k => k.slice(0, 10) < TODAY).reverse()];
   return list.length ? `<div class="row" style="gap:8px;flex-wrap:wrap"><span class="k">ほかの所にもあります</span>${list.slice(0, 6).map(k => { const [d, y] = k.split('|'); return `<button class="chip" data-act="qjump" data-date="${d}" data-y="${y}">${fmtDate(d)} ${y ? '宵積み状況' : '配送状況'} ${m.get(k).size}件</button>`; }).join('')}${list.length > 6 ? `<span class="k">ほか${list.length - 6}日</span>` : ''}</div>` : '';
 }
+// 宵積み状況の上のボタン：今日届ける分（もう積んだ分・完了した件数）と、今日積む分
+function yoiTabs(out, date){
+  const o = yoiStops(out), n = yoiStops(TODAY).length, due = dueOf({kind:'宵積', date:out}), b = (d, t) => `<button data-act="qjump" data-date="${d}" data-y="1" aria-pressed="${d === date}">${t}</button>`;
+  return `<div class="seg" role="group" aria-label="届ける分と積む分の切替" style="align-self:flex-start;max-width:100%">${b(out, `${due === TODAY ? '今日' : `${fmtDate(due)}に`}届ける分 ${o.filter(s => s.done).length}/${o.length}件`)}${b(TODAY, `今日積む分 ${n}件`)}</div>`;
+}
 function aBoard(){
   const yoi = yoiPage(), date = boardDate(), past = (yoi ? dueOf({kind:'宵積', date}) : date) < TODAY, tonight = yoi && date >= TODAY;   // tonight＝これから積む宵積。前の日に積んだ宵積は、届ける日が過ぎるまで past にしない
-  const all = boardStops(date), yn = !yoi && date > TODAY ? stopsOf(date, undefined, isYoi).length : 0;
+  const all = boardStops(date), ys = yoi ? [] : stopsOf(date, undefined, isYoi), out = yoi ? yoiOut() : '';   // ys＝この日に届ける宵積（宵積み状況のほうに出す分）
   const unassigned = all.filter(s=>!s.driver).length;
   return `
   <div class="row between" style="flex-wrap:wrap;gap:10px"><div class="row" style="gap:12px;flex-wrap:wrap"><h2>${yoi ? '宵積み状況' : '配送状況'}</h2><button class="btn primary" style="min-height:38px;padding:6px 14px" data-act="apage" data-page="add" ${yoi ? 'data-yoi="1"' : ''}>＋ ${yoi ? '宵積追加' : '納品追加'}</button></div>
     ${datePick(date)}</div>
-  ${yoi ? `<div class="k">${fmtDate(date)} に積む宵積（${tonight ? '次の配送日に届ける分' : `${fmtDate(dueOf({kind:'宵積', date}))} に届ける分`}）</div>` : yn ? `<div class="k">宵積 ${yn}件は <button class="mini-link" style="font-size:inherit" data-act="apage" data-page="yoi">宵積み状況</button> にあります</div>` : ''}
+  ${out ? yoiTabs(out, date) : ''}
+  ${yoi ? `<div class="k">${fmtDate(date)} に積${date < TODAY ? 'んだ' : 'む'}宵積（${tonight ? '次の配送日に届ける分' : `${fmtDate(dueOf({kind:'宵積', date}))} に届ける分`}）</div>` : ys.length ? `<div class="k">この日に届ける宵積 ${ys.length}件${date <= TODAY ? `（完了 ${ys.filter(s => s.done).length}件）` : ''}は <button class="mini-link" style="font-size:inherit" data-act="qjump" data-date="${ys[0].date}" data-y="1">宵積み状況</button> にあります</div>` : ''}
   <div class="dcards">
     ${S.drivers.map(d => { const mine = all.filter(s => s.driver === d.id), left = mine.filter(s => tonight && needRows(s) ? loadedRows(s) < needRows(s) : !s.done), p = {total:mine.length, done:mine.length - left.length, kg:left.reduce((a,s) => a + s.kg, 0)}, lic =   /* これから積む宵積は、照合が済んだ件数と、まだの分の重さ */ isShipper() ? null : licenseState(d);   /* 免許の期限は社内の話なので、荷主様には出さない */ return `
       <div class="dcard" role="button" tabindex="0" style="${S.a.driver===d.id?'border-color:var(--accent)':''}" data-act="afilter" data-id="${d.id}">
@@ -1797,7 +1805,7 @@ const chatFrom = () => isShipper() ? Cloud.email : (S.view === 'admin' || (CL() 
 function renderAdmin(){
   if (isShipper() ? !SHIPPER_PAGES.includes(S.a.page) : CL() && S.a.page === 'import') S.a.page = 'board';
   const showP = p => !CL() || (isShipper() ? SHIPPER_PAGES.includes(p) : p !== 'import');
-  const unassigned = boardStops(S.a.date < TODAY ? TODAY : S.a.date, false).filter(s=>!s.driver).length, yUn = boardStops(TODAY, true).filter(s=>!s.driver).length;
+  const unassigned = boardStops(S.a.date < TODAY ? TODAY : S.a.date, false).filter(s=>!s.driver).length, yo = yoiOut(), yUn = [...boardStops(TODAY, true), ...(yo ? boardStops(yo, true).filter(s => !s.done) : [])].filter(s=>!s.driver).length;
   const page = {board:aBoard, yoi:aBoard, add:aAdd, chat:()=>`<h2>連絡チャット</h2><div class="k">ドライバーのスマホのホームに出るチャットと同じものです。${isShipper() ? `「荷主様（${esc(Cloud.name)}）」` : '「管理」'}として送信します。</div>${chatBox(chatMe(), true)}`, import:aImport, records:aRecords, master:aMaster}[S.a.page]();
   return `<div class="admin">
     <nav class="side" aria-label="管理メニュー"><div class="brand">前陸運送 運行管理</div>
