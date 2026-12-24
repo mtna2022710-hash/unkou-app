@@ -19,7 +19,7 @@
 :root{
   --bg:#EEF1F4; --surface:#FFFFFF; --sunk:#F6F8FA; --ink:#15202B; --muted:#5A6776; --line:#D6DDE4;
   --accent:#D9581A; --accent-ink:#FFFFFF; --accent-soft:#FCE9DE;
-  --ok:#1C7F47; --ok-soft:#DDF2E5; --warn:#9A6411; --warn-soft:#FBEFD6; --bad:#B9302A; --bad-soft:#F9E0DE; --cx:#9A3F3A; --cx-line:#E3BFBC; --cx-soft:#F6E3E1;
+  --ok:#1C7F47; --ok-soft:#DDF2E5; --warn:#9A6411; --warn-soft:#FBEFD6; --bad:#B9302A; --bad-soft:#F9E0DE; --cx-line:#E3BFBC; --cx-soft:#F6E3E1; --nou:#135A75; --nou-soft:#CFEAF6; --yoi:#A82A24; --yoi-soft:#F9D9D6;
   --info:#225C9C; --info-soft:#DEE9F6; --yel:#FFEE99; --yel-line:#E8CF5A; --off:#E4E8EC;
   --font:"BIZ UDPGothic","Hiragino Sans","Yu Gothic UI","Meiryo",system-ui,sans-serif;
   --r:12px;
@@ -27,12 +27,12 @@
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
   --bg:#0E141A; --surface:#17202A; --sunk:#121A22; --ink:#E6ECF1; --muted:#97A5B3; --line:#2A3642;
   --accent:#F0874A; --accent-ink:#1A0E06; --accent-soft:#3A2416;
-  --ok:#47C27F; --ok-soft:#163424; --warn:#E3AE4A; --warn-soft:#3A2E14; --bad:#F07368; --bad-soft:#3C1C1A; --cx:#E8A19B; --cx-line:#5A3835; --cx-soft:#33211F;
+  --ok:#47C27F; --ok-soft:#163424; --warn:#E3AE4A; --warn-soft:#3A2E14; --bad:#F07368; --bad-soft:#3C1C1A; --cx-line:#5A3835; --cx-soft:#33211F; --nou:#8CCFE8; --nou-soft:#12303D; --yoi:#F0948C; --yoi-soft:#40201E;
   --info:#77AEEA; --info-soft:#18293C; --yel:#4D4210; --yel-line:#75651C; --off:#26303A; color-scheme:dark }}
 :root[data-theme="dark"]{
   --bg:#0E141A; --surface:#17202A; --sunk:#121A22; --ink:#E6ECF1; --muted:#97A5B3; --line:#2A3642;
   --accent:#F0874A; --accent-ink:#1A0E06; --accent-soft:#3A2416;
-  --ok:#47C27F; --ok-soft:#163424; --warn:#E3AE4A; --warn-soft:#3A2E14; --bad:#F07368; --bad-soft:#3C1C1A; --cx:#E8A19B; --cx-line:#5A3835; --cx-soft:#33211F;
+  --ok:#47C27F; --ok-soft:#163424; --warn:#E3AE4A; --warn-soft:#3A2E14; --bad:#F07368; --bad-soft:#3C1C1A; --cx-line:#5A3835; --cx-soft:#33211F; --nou:#8CCFE8; --nou-soft:#12303D; --yoi:#F0948C; --yoi-soft:#40201E;
   --info:#77AEEA; --info-soft:#18293C; --yel:#4D4210; --yel-line:#75651C; --off:#26303A; color-scheme:dark }
 *{box-sizing:border-box}
 body{background:var(--bg);color:var(--ink);font-family:var(--font);font-size:15px;line-height:1.55;font-variant-numeric:tabular-nums}
@@ -78,6 +78,7 @@ button{cursor:pointer}
 .p-bad{background:var(--bad-soft);color:var(--bad)} .p-info{background:var(--info-soft);color:var(--info)}
 .p-muted{background:var(--sunk);color:var(--muted);border:1px solid var(--line)}
 .p-acc{background:var(--accent-soft);color:var(--accent)}
+.p-nou{background:var(--nou-soft);color:var(--nou)} .p-yoi{background:var(--yoi-soft);color:var(--yoi)}   /* 区分：納品＝水色・宵積＝赤 */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--line);background:var(--surface);border-radius:12px;padding:12px 14px;font-weight:700;min-height:48px;text-decoration:none;color:var(--ink)}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .btn.ok{background:var(--ok);border-color:var(--ok);color:var(--surface)}
@@ -275,7 +276,7 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 .req{color:var(--bad);font-weight:700}
 .mini{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:5px 10px;font-size:12px;font-weight:700;color:var(--muted)}
 .mini.danger{border-color:var(--bad);color:var(--bad);background:var(--bad-soft)}
-.mini.cx{border-color:var(--cx-line);color:var(--cx);background:var(--cx-soft)}   /* 荷主様の「キャンセル」：押す前の薄い赤 */
+.mini.cx{border-color:var(--cx-line);color:var(--ink);background:var(--cx-soft)}   /* 荷主様の「キャンセル」：押す前の薄い赤。区分のラベルと見分けられるように字は黒 */
 /* 確認印（電子印）：朱色の縦長の丸にフルネームを縦書き */
 .seal{display:inline-flex;align-items:center;justify-content:center;width:36px;height:56px;border:2px solid #C8302A;border-radius:50%;color:#C8302A;flex:none}
 .seal-in{writing-mode:vertical-rl;font-weight:700;line-height:1.05;letter-spacing:-.5px;font-family:"Hiragino Mincho ProN","Yu Mincho","YuMincho",serif}
@@ -680,11 +681,13 @@ function progress(date, id){ const st = stopsOf(date, id); const d = st.filter(s
 const mapUrl = s => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(s.addr1)}`;
 const PICKP = '<span class="pill p-acc">引取</span>';
 // 届け先の区分の印。引取が入っていれば「納品」と「引取」の両方を出す
-const stopPills = s => !hasPick(s) ? kindPill(s.kind) : `${s.items.some(isYoi) ? kindPill(s.items.find(i => isYoi(i) && /直送/.test(i.kind)) ? '宵積直送' : '宵積') : ''}${picksOf(s).length < s.items.length ? '<span class="pill p-ok">納品</span>' : ''}${PICKP}${picksOf(s).some(isYoi) ? '<span class="pill p-warn">朝一</span>' : ''}${mateOf(s) ? '<span class="pill p-info">2台</span>' : ''}`;
-const kindText = s => !hasPick(s) ? s.kind : [...new Set(s.items.map(i => isPick(i) ? (isYoi(i) ? '引取（朝一）' : '引取') : i.kind))].join('・');
+const stopPills = s => !hasPick(s) ? kindPill(s.kind) : `${s.items.some(isYoi) ? kindPill(s.items.find(i => isYoi(i) && /直送/.test(i.kind)) ? '宵積直送' : '宵積') : ''}${picksOf(s).length < s.items.length ? '<span class="pill p-nou">納品</span>' : ''}${PICKP}${picksOf(s).some(isYoi) ? '<span class="pill p-warn">朝一</span>' : ''}${mateOf(s) ? '<span class="pill p-info">2台</span>' : ''}`;
+// 配送状況の「区分」の欄。納品・納品直送＝水色、宵積・宵積直送＝赤、引取＝オレンジ
+const kindCell = s => { const ks = hasPick(s) ? [...new Set(s.items.map(i => isPick(i) ? (isYoi(i) ? '引取（朝一）' : '引取') : i.kind))] : [s.kind];
+  return `<span class="row" style="gap:4px;flex-wrap:wrap">${ks.filter(Boolean).map(k => `<span class="pill ${/^引取/.test(k) ? 'p-acc' : yoiKind(k) ? 'p-yoi' : /納品|直送/.test(k) ? 'p-nou' : 'p-muted'}">${esc(k)}</span>`).join('')}</span>`; };
 // 重さの欄。納品と引取が両方あるときは分けて出す
 const stopWt = s => { const p = picksOf(s); return p.length && p.length < s.items.length ? `<span class="wt two"><small>納品</small>${kg(s.kg - sumKg(p))}<small>引取</small>${kg(sumKg(p))}<small>kg・${s.items.length}品目</small></span>` : `<span class="wt">${kg(s.kg)}<small>kg・${s.items.length}品目</small></span>`; };
-const kindPill = k => yoiKind(k) ? `<span class="pill p-info">宵積</span>${/直送/.test(k) ? '<span class="pill p-muted">直送</span>' : ''}` : k === '引取' ? '<span class="pill p-acc">引取</span>' : /直送/.test(k||'') ? '<span class="pill p-muted">直送</span>' : '';
+const kindPill = k => yoiKind(k) ? `<span class="pill p-yoi">宵積</span>${/直送/.test(k) ? '<span class="pill p-yoi">直送</span>' : ''}` : k === '引取' ? '<span class="pill p-acc">引取</span>' : /直送/.test(k||'') ? '<span class="pill p-nou">直送</span>' : '';
 
 /* ---------- 積み込みの照合（ラベル照合） ----------
    納品＝今日の納期で、送り区分が宵積（宵積直送なども）・引取以外（引取は、朝一の分も照合しない）
@@ -1492,7 +1495,7 @@ function aBoard(){
       <td><button class="bopen" data-act="bopen" data-key="${esc(s.key)}" aria-expanded="${op?'true':'false'}"><span class="caret" aria-hidden="true">▸</span>${esc(s.dest)}</button> ${s.items.some(i=>i.manual && i.src !== 'pdf')?'<span class="pill p-acc">手入力</span>':''}${s.items.some(i=>i.src === 'pdf')?'<span class="pill p-info">PDF</span>':''}<span class="sub">${s.area?`${esc(s.area)}・`:''}${s.site?`${esc(s.site)}・`:''}伝票 ${s.orders.length}件</span>
         ${!past && s.items.some(i=>i.manual) && (!isShipper() || s.items.filter(i=>i.manual).every(i=>i.manualBy===Cloud.email)) ? (S.a.confirmDel===s.key ? `<span class="row" style="gap:6px;margin-top:6px"><button class="mini danger" data-act="delmanual" data-key="${esc(s.key)}">${mateOf(s) ? '2台とも削除する' : `${manName(s)}を削除する`}</button><button class="mini" data-act="canceldel">やめる</button></span>` : `<button class="mini" style="margin-top:6px" data-act="askdel" data-key="${esc(s.key)}">${manName(s)}を削除</button>`) : ''}</td>
       <td>${keepNo(esc(s.addr1.replace(/^大阪府/,'')))}${s.addr2?`<span class="sub">${esc(s.addr2)}</span>`:''}</td>
-      <td>${esc(kindText(s))}</td><td class="num">${s.items.length}</td><td class="num">${kg(s.kg)} kg</td>
+      <td>${kindCell(s)}</td><td class="num">${s.items.length}</td><td class="num">${kg(s.kg)} kg</td>
       <td>${isShipper() || past ? (s.driver ? esc(drv(s.driver)?.name ?? '') : '<span class="pill p-bad">未割り当て</span>') : `<select class="${s.driver?'':'unassigned'}" data-assign="${esc(s.key)}" aria-label="ドライバー"><option value="">未割り当て</option>${S.drivers.map(d=>`<option value="${d.id}" ${d.id===s.driver?'selected':''}>${esc(d.name)}</option>`).join('')}</select>${splitUI(s)}`}</td>
     </tr>${op ? `<tr class="bdetail"><td colspan="7">
       <div class="row" style="gap:16px;flex-wrap:wrap;margin-bottom:8px"><span class="k">品目 ${s.items.length}・合計 <b style="color:var(--ink)">${kg(s.kg)} kg</b></span>${s.tel?`<span class="k">電話 <b style="color:var(--ink)">${esc(s.tel)}</b></span>`:''}${s.code?`<span class="k">送り先コード ${esc(s.code)}</span>`:''}${isShipper() && !past ? cxBtn('stop', s.key, s.items, 'この届け先を全部キャンセル') : ''}</div>
