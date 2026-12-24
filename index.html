@@ -19,7 +19,7 @@
 :root{
   --bg:#EEF1F4; --surface:#FFFFFF; --sunk:#F6F8FA; --ink:#15202B; --muted:#5A6776; --line:#D6DDE4;
   --accent:#D9581A; --accent-ink:#FFFFFF; --accent-soft:#FCE9DE;
-  --ok:#1C7F47; --ok-soft:#DDF2E5; --warn:#9A6411; --warn-soft:#FBEFD6; --bad:#B9302A; --bad-soft:#F9E0DE;
+  --ok:#1C7F47; --ok-soft:#DDF2E5; --warn:#9A6411; --warn-soft:#FBEFD6; --bad:#B9302A; --bad-soft:#F9E0DE; --cx:#9A3F3A; --cx-line:#E3BFBC; --cx-soft:#F6E3E1;
   --info:#225C9C; --info-soft:#DEE9F6; --yel:#FFEE99; --yel-line:#E8CF5A; --off:#E4E8EC;
   --font:"BIZ UDPGothic","Hiragino Sans","Yu Gothic UI","Meiryo",system-ui,sans-serif;
   --r:12px;
@@ -27,12 +27,12 @@
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
   --bg:#0E141A; --surface:#17202A; --sunk:#121A22; --ink:#E6ECF1; --muted:#97A5B3; --line:#2A3642;
   --accent:#F0874A; --accent-ink:#1A0E06; --accent-soft:#3A2416;
-  --ok:#47C27F; --ok-soft:#163424; --warn:#E3AE4A; --warn-soft:#3A2E14; --bad:#F07368; --bad-soft:#3C1C1A;
+  --ok:#47C27F; --ok-soft:#163424; --warn:#E3AE4A; --warn-soft:#3A2E14; --bad:#F07368; --bad-soft:#3C1C1A; --cx:#E8A19B; --cx-line:#5A3835; --cx-soft:#33211F;
   --info:#77AEEA; --info-soft:#18293C; --yel:#4D4210; --yel-line:#75651C; --off:#26303A; color-scheme:dark }}
 :root[data-theme="dark"]{
   --bg:#0E141A; --surface:#17202A; --sunk:#121A22; --ink:#E6ECF1; --muted:#97A5B3; --line:#2A3642;
   --accent:#F0874A; --accent-ink:#1A0E06; --accent-soft:#3A2416;
-  --ok:#47C27F; --ok-soft:#163424; --warn:#E3AE4A; --warn-soft:#3A2E14; --bad:#F07368; --bad-soft:#3C1C1A;
+  --ok:#47C27F; --ok-soft:#163424; --warn:#E3AE4A; --warn-soft:#3A2E14; --bad:#F07368; --bad-soft:#3C1C1A; --cx:#E8A19B; --cx-line:#5A3835; --cx-soft:#33211F;
   --info:#77AEEA; --info-soft:#18293C; --yel:#4D4210; --yel-line:#75651C; --off:#26303A; color-scheme:dark }
 *{box-sizing:border-box}
 body{background:var(--bg);color:var(--ink);font-family:var(--font);font-size:15px;line-height:1.55;font-variant-numeric:tabular-nums}
@@ -275,6 +275,7 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 .req{color:var(--bad);font-weight:700}
 .mini{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:5px 10px;font-size:12px;font-weight:700;color:var(--muted)}
 .mini.danger{border-color:var(--bad);color:var(--bad);background:var(--bad-soft)}
+.mini.cx{border-color:var(--cx-line);color:var(--cx);background:var(--cx-soft)}   /* 荷主様の「キャンセル」：押す前の薄い赤 */
 /* 確認印（電子印）：朱色の縦長の丸にフルネームを縦書き */
 .seal{display:inline-flex;align-items:center;justify-content:center;width:36px;height:56px;border:2px solid #C8302A;border-radius:50%;color:#C8302A;flex:none}
 .seal-in{writing-mode:vertical-rl;font-weight:700;line-height:1.05;letter-spacing:-.5px;font-family:"Hiragino Mincho ProN","Yu Mincho","YuMincho",serif}
@@ -843,7 +844,7 @@ const cxList = (kind, v) => { const [k, o] = v.split('\n'); return cxAble(S.item
 function cxBtn(kind, v, its, label){
   const n = cxAble(its).length; if (!n) return '';
   const id = `data-kind="${kind}" data-v="${esc(v)}"`, on = S.a.cx && S.a.cx.kind === kind && S.a.cx.v === v;
-  return on ? `<span class="row cxask" style="gap:6px;flex-wrap:wrap"><button class="mini danger" data-act="cxgo" ${id}>${n}件をキャンセルする</button><button class="mini" data-act="cxno">やめる</button></span>` : `<button class="mini" data-act="cxask" ${id}>${label}</button>`;
+  return on ? `<span class="row cxask" style="gap:6px;flex-wrap:wrap"><button class="mini danger" data-act="cxgo" ${id}>${n}件をキャンセルする</button><button class="mini" data-act="cxno">やめる</button></span>` : `<button class="mini cx" data-act="cxask" ${id}>${label}</button>`;
 }
 // 配送状況の下：その日のキャンセル（誰が・いつ）。荷主様だけ元に戻せる
 const cxOn = (date, yoi) => S.canceled.filter(i => yoi ? isYoi(i) && i.date === date : dueOf(i) === date && onBoard(i, date, false));
