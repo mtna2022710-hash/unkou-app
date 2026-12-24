@@ -135,6 +135,9 @@ tr.brow:hover .bopen{color:var(--accent)}
 tr.bopened td{border-bottom:0}
 tr.bdetail td{background:var(--sunk);white-space:normal}
 /* 受注ごとの箱を横に並べて、はみ出したら横にスクロール（表の幅は広げない） */
+.items.hit{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.bigq{position:relative} .bigq svg{position:absolute;left:18px;top:50%;width:26px;height:26px;transform:translateY(-50%);color:var(--muted);pointer-events:none}
+.admin .bigq .inp{font-size:21px;padding:16px 96px 16px 56px;border:2px solid var(--line);border-radius:14px} .bigq .mini{position:absolute;right:14px;top:50%;transform:translateY(-50%)} .bigq [hidden]{display:none}
 .bitems{display:flex;gap:10px;align-items:flex-start;overflow-x:auto;width:0;min-width:100%;padding-bottom:6px;overscroll-behavior-x:contain}
 .bitems .items{flex:0 0 auto;width:max-content;min-width:300px}
 .bitems .it{grid-template-columns:22px max-content auto;gap:8px 16px}
@@ -342,6 +345,7 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 .wrap:has(.admin) .switch .note,.wrap:has(.admin) #me-wrap select{font-size:15px}
 @media (max-width:860px){
   .admin{grid-template-columns:minmax(0,1fr)}
+  .admin .bigq .inp{font-size:17px;padding:14px 76px 14px 46px} .admin .bigq .inp:placeholder-shown{padding-right:12px} .bigq svg{left:14px;width:22px;height:22px}
   .side{position:static;flex-direction:row;overflow-x:auto;padding:6px}
   .side .brand{display:none}
   .side button{white-space:nowrap}
@@ -424,7 +428,7 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 <script src="firebase-config.js?v=1"></script>
 <script src="xls.js?v=1"></script>
 <script src="pickup.js?v=1"></script>
-<script src="cloud.js?v=27"></script>
+<script src="cloud.js?v=28"></script>
 <script>
 (() => {
 // 試作のダミーデータは 11/25 の想定。本物のCSVを取り込んだら、本当の今日の日付で動く（useRealDates）
@@ -832,7 +836,7 @@ const matColor = it => it.mat || it.color ? `<span class="mc">${[it.mat, it.colo
 const stopItems = (s, cx) => {
   const off = S.canceled.filter(inStop(s.key)), row = (it, x) => `<div class="it ${x ? 'cxl' : ''}"><span class="ln">${it.line}</span><span><span class="pn">${esc(it.product)}</span>${matColor(it)}<span class="spec" style="display:block">${[it.thick, it.len?`長さ ${Number(it.len).toLocaleString()}mm`:''].filter(Boolean).map(esc).join('・')}</span>${x ? '<span class="pill p-bad">キャンセル</span>' : ''}</span><span class="q">${Number(it.qty).toLocaleString()}${it.cs ? `<small>${Number(it.cs).toLocaleString()}c/s</small>` : ''}<small>${kg(it.kg - (it.kgX || 0))}kg</small>${it.kgX ? `<small>＋付属 ${kg(it.kgX)}kg</small>` : ''}</span></div>`;
   const block = (items, off) => [...new Set([...items, ...off].map(i => i.order))].map(o => { const its = items.filter(i=>i.order===o), xs = off.filter(i=>i.order===o), f0 = its[0] || xs[0]; return `
-  <div class="items">
+  <div class="items ${qOrder(f0, boardQ()) ? 'hit' : ''}">
     <div class="oh"><span>受注 <b class="on">${esc(o)}</b>${f0.dest!==s.dest?`・${esc(f0.dest.replace(s.dest,'').trim() || f0.dest)}`:''}${f0.site?`・${esc(f0.site)}`:''}${f0.by?`・${esc(f0.by)}`:''}${cx && cxAble(its).length ? `<br>${cxBtn('order', s.key + '\n' + o, its, 'この受注をキャンセル')}` : ''}</span><span>${kg(its.reduce((a,b)=>a+Number(b.kg||0),0))} kg</span></div>
     ${its.map(it => row(it)).join('')}${xs.map(it => row(it, true)).join('')}
   </div>`; }).join('');
@@ -853,7 +857,7 @@ function cxBtn(kind, v, its, label){
 // 配送状況の下：その日のキャンセル（誰が・いつ）。荷主様だけ元に戻せる
 const cxOn = (date, yoi) => S.canceled.filter(i => yoi ? isYoi(i) && i.date === date : dueOf(i) === date && onBoard(i, date, false));
 function cxBoard(date, yoi, past){
-  const xs = cxOn(date, yoi); if (!xs.length) return '';
+  const q = boardQ(), xs = cxOn(date, yoi).filter(i => !q || qHit(i, q)); if (!xs.length) return '';
   const can = isShipper() && !past, g = new Map();
   xs.forEach(i => { const k = `${i.dest}\n${i.order}`; (g.get(k) || g.set(k, []).get(k)).push(i); });
   return `<div class="card stack"><div class="row between" style="flex-wrap:wrap"><b>キャンセル ${xs.length}件</b>${isShipper() ? '' : '<span class="k">元に戻せるのは荷主様だけです</span>'}</div>
@@ -1464,10 +1468,40 @@ function datePick(date){
   const other = date !== TODAY && date !== TOMORROW && !days.includes(date) && !later.includes(date) ? op(date, '') : '';
   return `<select id="board-date" class="${date === TODAY ? '' : 'moved'}" aria-label="${yoiPage() ? '宵積み状況' : '配送状況'}の日付">${op(TODAY, '今日 ')}${op(TOMORROW, '明日 ')}${other}${later.length ? `<optgroup label="この先">${later.map(x => op(x, '')).join('')}</optgroup>` : ''}${days.length ? `<optgroup label="過去2週間">${days.map(x => op(x, '')).join('')}</optgroup>` : ''}</select>`;
 }
+/* ---------- 検索（荷主様だけ）：受注番号と得意先名（送り先名） ----------
+   全角・半角、ひらがな・カタカナ、空白、株式会社などのちがいは気にしない */
+const qNorm = t => coreName(t).toLowerCase().replace(/[ぁ-ゖ]/g, c => String.fromCharCode(c.charCodeAt(0) + 96));
+const boardQ = () => isShipper() && S.a.q ? qNorm(S.a.q) : '';
+const qOrder = (i, q) => !!q && qNorm(i.order).includes(q.replace(/^(\d{4,})-\d*$/, '$1'));   // 「受注番号-行番号」で打っても見つける
+const qHit = (i, q) => qOrder(i, q) || qNorm(i.dest).includes(q);
+const qBar = () => `<div class="bigq" role="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input class="inp" id="board-q" type="text" enterkeyhint="search" autocomplete="off" value="${esc(S.a.q || '')}" placeholder="受注番号・得意先名で検索" aria-label="受注番号・得意先名で検索"><button class="mini" data-act="qclear" ${S.a.q ? '' : 'hidden'}>消す</button></div>`;
+// 見つかったのが1件だけなら、中身も開いて見せる（言葉が変わったら、自動で開いた分は閉じる）
+function qAuto(){
+  const o = S.a.open || (S.a.open = new Set()), q = boardQ(); if (S.a.qKey) o.delete(S.a.qKey); S.a.qKey = null;
+  const hit = q.length > 1 ? boardStops(boardDate()).filter(s => s.items.some(i => qHit(i, q))) : [];
+  if (hit.length === 1 && !o.has(hit[0].key)) o.add(S.a.qKey = hit[0].key);
+}
+function qChange(v){
+  S.a.q = v; S.a.cx = null; S.a.confirmDel = null;
+  if (S.a.driver !== 'all'){ S.a.driver = 'all'; document.querySelectorAll('.dcard').forEach(x => x.style.borderColor = ''); }   // 検索は全員の分から
+  qAuto(); document.getElementById('board-list').innerHTML = boardList();
+  const c = document.querySelector('[data-act="qclear"]'); if (c) c.hidden = !v;
+}
+// ほかの日や、宵積み状況（配送状況）のほうにある分
+function qElse(q, date, yoi){
+  if (q.length < 2) return '';
+  const m = new Map();
+  [...S.items, ...S.canceled].filter(i => qHit(i, q)).forEach(i => {
+    const due = dueOf(i); if (yoi ? isYoi(i) && i.date === date : due === date && onBoard(i, date, false)) return;
+    const y = !onBoard(i, due, false), d = y ? i.date : due, k = `${d}|${y ? 1 : ''}`;
+    (m.get(k) || m.set(k, new Set()).get(k)).add(stopKey(i));
+  });
+  const ks = [...m.keys()].sort(), next = ks.filter(k => k.slice(0, 10) >= TODAY), list = [...next, ...ks.filter(k => k.slice(0, 10) < TODAY).reverse()];
+  return list.length ? `<div class="row" style="gap:8px;flex-wrap:wrap"><span class="k">ほかの所にもあります</span>${list.slice(0, 6).map(k => { const [d, y] = k.split('|'); return `<button class="chip" data-act="qjump" data-date="${d}" data-y="${y}">${fmtDate(d)} ${y ? '宵積み状況' : '配送状況'} ${m.get(k).size}件</button>`; }).join('')}${list.length > 6 ? `<span class="k">ほか${list.length - 6}日</span>` : ''}</div>` : '';
+}
 function aBoard(){
   const yoi = yoiPage(), date = boardDate(), past = (yoi ? dueOf({kind:'宵積', date}) : date) < TODAY, tonight = yoi && date >= TODAY;   // tonight＝これから積む宵積。前の日に積んだ宵積は、届ける日が過ぎるまで past にしない
   const all = boardStops(date), yn = !yoi && date > TODAY ? stopsOf(date, undefined, isYoi).length : 0;
-  const shown = S.a.driver==='all' ? all : S.a.driver==='none' ? all.filter(s=>!s.driver) : all.filter(s=>s.driver===S.a.driver);
   const unassigned = all.filter(s=>!s.driver).length;
   return `
   <div class="row between" style="flex-wrap:wrap;gap:10px"><div class="row" style="gap:12px;flex-wrap:wrap"><h2>${yoi ? '宵積み状況' : '配送状況'}</h2><button class="btn primary" style="min-height:38px;padding:6px 14px" data-act="apage" data-page="add" ${yoi ? 'data-yoi="1"' : ''}>＋ ${yoi ? '宵積追加' : '納品追加'}</button></div>
@@ -1488,7 +1522,17 @@ function aBoard(){
       <span class="k">${unassigned? (past || isShipper() ? '担当が決まっていません' : 'ドライバーを選んでください') : 'すべて割り当て済み'}</span>
     </button>
   </div>
-  <div class="row between" style="flex-wrap:wrap"><span class="k">${S.a.driver==='all'?'全員':S.a.driver==='none'?'未割り当て':esc(drv(S.a.driver).name)}の届け先 ${shown.length}件</span>${S.a.driver!=='all'?`<button class="chip" data-act="afilter" data-id="all">全員を表示</button>`:''}</div>
+  ${isShipper() ? qBar() : ''}
+  <div id="board-list" class="stack">${boardList()}</div>`;
+}
+// 配送状況・宵積み状況の一覧と、下のキャンセル
+function boardList(){
+  const yoi = yoiPage(), date = boardDate(), past = (yoi ? dueOf({kind:'宵積', date}) : date) < TODAY, tonight = yoi && date >= TODAY, q = boardQ();
+  const all = boardStops(date).filter(s => !q || s.items.some(i => qHit(i, q)));
+  const shown = S.a.driver==='all' ? all : S.a.driver==='none' ? all.filter(s=>!s.driver) : all.filter(s=>s.driver===S.a.driver);
+  return `
+  <div class="row between" style="flex-wrap:wrap"><span class="k">${S.a.driver==='all'?'全員':S.a.driver==='none'?'未割り当て':esc(drv(S.a.driver).name)}の届け先${q ? `から「${esc(S.a.q.trim())}」を検索` : ''} <b ${q ? 'style="color:var(--ink)"' : ''}>${shown.length}件</b></span>${S.a.driver!=='all'?`<button class="chip" data-act="afilter" data-id="all">全員を表示</button>`:''}</div>
+  ${q ? qElse(q, date, yoi) : ''}
   <div class="tblwrap"><table class="board">
     <thead><tr><th>状態</th><th>送り先</th><th>住所</th><th>区分</th><th class="num">品目</th><th class="num">重量</th><th>ドライバー</th></tr></thead>
     <tbody>${shown.map(s=>{ const op = S.a.open?.has(s.key); return `<tr class="brow ${op?'bopened':''}" data-act="bopen" data-key="${esc(s.key)}">
@@ -1500,7 +1544,7 @@ function aBoard(){
       <td>${isShipper() || past ? (s.driver ? esc(drv(s.driver)?.name ?? '') : '<span class="pill p-bad">未割り当て</span>') : `<select class="${s.driver?'':'unassigned'}" data-assign="${esc(s.key)}" aria-label="ドライバー"><option value="">未割り当て</option>${S.drivers.map(d=>`<option value="${d.id}" ${d.id===s.driver?'selected':''}>${esc(d.name)}</option>`).join('')}</select>${splitUI(s)}`}</td>
     </tr>${op ? `<tr class="bdetail"><td colspan="7">
       <div class="row" style="gap:16px;flex-wrap:wrap;margin-bottom:8px"><span class="k">品目 ${s.items.length}・合計 <b style="color:var(--ink)">${kg(s.kg)} kg</b></span>${s.tel?`<span class="k">電話 <b style="color:var(--ink)">${esc(s.tel)}</b></span>`:''}${s.code?`<span class="k">送り先コード ${esc(s.code)}</span>`:''}${isShipper() && !past ? cxBtn('stop', s.key, s.items, 'この届け先を全部キャンセル') : ''}</div>
-      <div class="bitems">${stopItems(s, isShipper() && !past)}</div></td></tr>` : ''}`; }).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted)">該当なし</td></tr>'}</tbody>
+      <div class="bitems">${stopItems(s, isShipper() && !past)}</div></td></tr>` : ''}`; }).join('') || `<tr><td colspan="7" style="text-align:center;color:var(--muted)">${q ? 'この日の一覧には見つかりません' : '該当なし'}</td></tr>`}</tbody>
   </table></div>
   ${cxBoard(date, yoi, past)}`;
 }
@@ -1855,6 +1899,7 @@ const app = document.getElementById('app');
 function render(){
   document.getElementById('sw-driver').setAttribute('aria-pressed', S.view==='driver');
   document.getElementById('sw-admin').setAttribute('aria-pressed', S.view==='admin');
+  const q0 = document.activeElement?.id === 'board-q' ? document.activeElement : null;   // 検索の途中で描き直しても、カーソルを戻す
   app.innerHTML = S.view === 'driver' ? (CL() && !drv(S.me) ? Cloud.noDriver() : renderDriver()) : renderAdmin();
   if (CL()){ Cloud.topbar(); }
   else { saveReal();
@@ -1864,6 +1909,7 @@ function render(){
   document.querySelectorAll('.chat-list').forEach(el => { const line = el.querySelector('.new-line'); el.scrollTop = line ? line.offsetTop - el.offsetTop - 8 : el.scrollHeight; });
   if (S.view === 'driver' && S.d.screen?.type === 'complete' && document.getElementById('sign')) setupSign();
   bindInputs();
+  if (q0){ const n = document.getElementById('board-q'); if (n){ n.focus({preventScroll:true}); n.setSelectionRange(q0.selectionStart, q0.selectionEnd); } }
 }
 function setupSign(){
   const c = document.getElementById('sign'); if (!c) return;
@@ -1878,6 +1924,13 @@ function setupSign(){
   c.addEventListener('pointerup', end); c.addEventListener('pointercancel', end);
 }
 function bindInputs(){
+  const bq = document.getElementById('board-q');
+  if (bq){   // 日本語の変換中はしぼり込まない（決まってから）
+    bq.oninput = e => { if (!e.isComposing) qChange(bq.value); };
+    bq.addEventListener('compositionstart', () => bq.dataset.ime = '1');
+    bq.addEventListener('compositionend', () => { delete bq.dataset.ime; qChange(bq.value); });
+    bq.onkeydown = e => { if (e.isComposing) return; if (e.key === 'Enter') bq.blur(); else if (e.key === 'Escape' && bq.value){ bq.value = ''; qChange(''); } };
+  }
   const me = document.getElementById('me'); if (me) me.onchange = () => { S.me = me.value; render(); };
   const ci2 = document.getElementById('chat-in');
   const meNow = S.view === 'admin' ? 'admin' : S.me;
@@ -2068,7 +2121,7 @@ app.addEventListener('click', e => {
   else if (a === 'readchat'){ const list = b.closest('.chat').querySelector('.chat-list'), line = list.querySelector('.new-line'); if (line) list.scrollTo({top: line.offsetTop - list.offsetTop - 8, behavior:'smooth'}); readChat(chatMe()); return; }
   else if (a === 'copy'){ const t = b.dataset.text; navigator.clipboard?.writeText(t).then(()=>toast('電話番号をコピーしました'), ()=>toast(t)); return; }
   else if (a === 'apage'){
-    if (b.dataset.page !== S.a.page && ['board','yoi'].includes(b.dataset.page)){ S.a.driver = 'all'; if (b.dataset.page === 'yoi') S.a.ydate = null; }
+    if (b.dataset.page !== S.a.page && ['board','yoi'].includes(b.dataset.page)){ S.a.driver = 'all'; S.a.q = ''; qAuto(); if (b.dataset.page === 'yoi') S.a.ydate = null; }
     if (b.dataset.page === 'add' && S.a.add && !S.a.add.dest && !S.a.add.lines.some(l => l.product)) S.a.add = null;   // まだ何も書いていなければ、新しく始める
     if (b.dataset.yoi) Object.assign(S.a.add || (S.a.add = blankAdd()), {kind:'宵積', date:TODAY});   // 宵積み状況からの追加は、宵積・今日積む分から始める
     S.a.page = b.dataset.page; S.a.confirmDel = null; S.a.split = null; S.a.cx = null; if (S.a.page === 'import' && S.a.importResult?.applied) S.a.importResult = null; }
@@ -2103,6 +2156,8 @@ app.addEventListener('click', e => {
   else if (a === 'unsplit'){ unsplit(b.dataset.key); }
   else if (a === 'bopen'){ if (b.tagName === 'TR' && e.target.closest('select,input,textarea,a,label')) return;   // ドライバーの選択などは開け閉めしない
     const o = S.a.open || (S.a.open = new Set()), k = b.dataset.key; o.has(k) ? o.delete(k) : o.add(k); }
+  else if (a === 'qclear'){ S.a.q = ''; qAuto(); render(); document.getElementById('board-q')?.focus(); return; }
+  else if (a === 'qjump'){ if (S.a.qKey){ S.a.open.delete(S.a.qKey); S.a.qKey = null; } S.a.page = b.dataset.y ? 'yoi' : 'board'; S.a[b.dataset.y ? 'ydate' : 'date'] = b.dataset.date; S.a.driver = 'all'; S.a.cx = null; qAuto(); }
   else if (a === 'afilter'){ if (e.target.closest('a[href^="tel:"]')) return;   // 電話番号を押したときは電話だけ
     S.a.driver = S.a.driver === b.dataset.id ? 'all' : b.dataset.id; }
   else if (a === 'resetcsv'){ if (!S.a.confirmReset){ S.a.confirmReset = true; } else { try { localStorage.removeItem(REAL_KEY); } catch(e){} location.reload(); return; } }

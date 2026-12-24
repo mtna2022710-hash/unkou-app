@@ -78,7 +78,7 @@ C.start = function (api) {
 
 function stopAll() { unsubs.forEach(f => f()); unsubs = []; ready = { members: false, items: false }; }
 function screen(html) { document.body.classList.add('cl-pre'); $app().innerHTML = html; }
-const typing = () => { const a = document.activeElement; return !!(a && $app().contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'file'); };
+const typing = () => { const a = document.activeElement; return !!(a && $app().contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'file' && (a.id !== 'board-q' || a.dataset.ime)); };   // 検索欄は描き直してもカーソルが戻るので、変換中だけ待つ
 function rerender() {
   if (!C.on || !ready.members || !ready.items) return;
   document.body.classList.remove('cl-pre');
