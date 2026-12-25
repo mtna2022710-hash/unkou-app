@@ -184,15 +184,13 @@ function enter() {
 
   if (C.role === 'admin') prune();
 }
-// 今日＝本当の今日。明日＝今日より後で、データにあるいちばん近い納期（なければ暦の明日）
+// 今日＝本当の今日。明日＝次の仕事の日（土日祝は、データがなければとばす）
 function setDates(first) {
-  const t = ymd(new Date()), n = new Date(); n.setDate(n.getDate() + 1);
-  const ds = [...new Set([...A.S.items, ...A.S.canceled].map(i => i.date))].sort();
-  const tm = ds.find(d => d > t) || ymd(n);
+  const t = ymd(new Date()), tm = A.stepWork(t, 1);
   const changed = t !== A.TODAY;
   if (!first && changed && LabelCheck.isOpen()) return;   // カメラで照合している途中は、日付が変わってもリストを入れ替えない（閉じたら dayCheck で変わる）
   A.setDates(t, tm);
-  if (first || changed) { A.S.d.date = t; A.S.a.date = t; if (first) A.S.a.ydate = null; if (A.S.a.add && A.S.a.add.date < t) A.S.a.add.date = t; }
+  if (first || changed) { A.S.d.date = t; A.S.a.date = t; if (first) A.S.a.ydate = null; if (A.S.a.add && A.S.a.add.date < t) A.S.a.add.date = A.firstDay(); }
 }
 // 開きっぱなしで日付が変わったら、今日・明日を進める（データが動かないと届かないので、自分で時計を見る）
 function dayCheck() {

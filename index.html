@@ -435,7 +435,7 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 <script src="firebase-config.js?v=1"></script>
 <script src="xls.js?v=1"></script>
 <script src="pickup.js?v=1"></script>
-<script src="cloud.js?v=29"></script>
+<script src="cloud.js?v=30"></script>
 <script>
 (() => {
 // 試作のダミーデータは 11/25 の想定。本物のCSVを取り込んだら、本当の今日の日付で動く（useRealDates）
@@ -615,20 +615,41 @@ const licenseState = d => { if (!d.license) return null; const diff = (new Date(
 /* 日付の考え方（2026-12-17 本人に確認）
    納品・直送・引取：納期＝届ける日
    宵積　　　　　　：納期＝積む日。届けるのは次の配送日（18日のファイルの宵積は、18日に積んで19日に着く）
-   次の配送日＝データにある次の納期。まだなければ翌日（翌日を過ぎても次のデータがなければ、今日） */
+   次の配送日＝データにある次の納期。まだなければ次の仕事の日（土日祝をとばす。それを過ぎても次のデータがなければ、今日） */
 // 区分に「宵」が入っていれば宵積（宵積・宵積直送・宵積み など。Excelに新しい書き方が増えても拾えるように、完全一致では見ない）
 const yoiKind = k => /宵/.test(k || ''), isYoi = it => yoiKind(it.kind);
 /* 引取：伝票の「納品時」＝区分は引取（その日の配達リストに出る）、「朝一」＝区分は宵積で、引取の印（pickup）が付く（前の配送日の宵積みに出る）
    引取は、ラベルの照合の対象にしない */
 const isPick = it => it.kind === '引取' || it.pickup === true;
 let dueMemo = {};
-function dueOf(it){
-  if (!isYoi(it)) return it.date;
+function dataDays(){   // データがある日（キャンセルになった分の日も含む）
   if (dueMemo.i !== S.items || dueMemo.n !== S.items.length || dueMemo.c !== S.canceled)
     dueMemo = {i:S.items, n:S.items.length, c:S.canceled, days:[...new Set([...S.items, ...(S.canceled || [])].map(x => x.date))].sort()};
-  const n = dueMemo.days.find(d => d > it.date); if (n) return n;
-  const t = new Date(it.date + 'T00:00:00'); t.setDate(t.getDate() + 1);
-  const next = `${t.getFullYear()}-${pad2(t.getMonth()+1)}-${pad2(t.getDate())}`;
+  return dueMemo.days;
+}
+/* 休みの日（2026-12-25 本人の決定）：土日祝は仕事がないので、日付の選択肢に出さない。
+   土曜出勤などの例外は、その日のデータが入ったら仕事の日とみなす */
+const shiftDay = (d, n) => { const t = new Date(d + 'T00:00:00'); t.setDate(t.getDate() + n); return `${t.getFullYear()}-${pad2(t.getMonth()+1)}-${pad2(t.getDate())}`; };
+const holMemo = {};
+function holidays(y){   // その年の祝日（今の法律の決まりで計算。春分・秋分は2099年まで。臨時に変わった年は合わない）
+  if (holMemo[y]) return holMemo[y];
+  const at = (m, d) => `${y}-${pad2(m)}-${pad2(d)}`, monday = (m, n) => at(m, 1 + (8 - new Date(y, m - 1, 1).getDay()) % 7 + (n - 1) * 7), eq = b => Math.floor(b + 0.242194 * (y - 1980) - Math.floor((y - 1980) / 4));
+  const base = new Set([at(1,1), monday(1,2), at(2,11), at(2,23), at(3,eq(20.8431)), at(4,29), at(5,3), at(5,4), at(5,5), monday(7,3), at(8,11), monday(9,3), at(9,eq(23.2488)), monday(10,2), at(11,3), at(11,23)]), all = new Set(base);
+  for (const d of base){
+    if (new Date(d + 'T00:00:00').getDay() === 0){ let n = shiftDay(d, 1); while (base.has(n)) n = shiftDay(n, 1); all.add(n); }   // 日曜と重なったら振替休日
+    if (base.has(shiftDay(d, 2))) all.add(shiftDay(d, 1));   // 祝日にはさまれた日
+  }
+  return holMemo[y] = all;
+}
+const isOff = d => [0, 6].includes(new Date(d + 'T00:00:00').getDay()) || holidays(+d.slice(0, 4)).has(d);
+const isWork = d => !isOff(d) || dataDays().includes(d);
+const stepWork = (d, n) => { do d = shiftDay(d, n); while (!isWork(d)); return d; };   // 次（n=1）・前（n=-1）の仕事の日
+const firstDay = () => isWork(TODAY) ? TODAY : TOMORROW;   // 最初に出す日。今日が休みなら、次の仕事の日
+const dayName = d => d === TODAY ? '今日 ' : d === shiftDay(TODAY, 1) ? '明日 ' : d === shiftDay(TODAY, -1) ? '昨日 ' : d === TOMORROW ? '次回 ' : '';
+function dueOf(it){
+  if (!isYoi(it)) return it.date;
+  const n = dataDays().find(d => d > it.date); if (n) return n;
+  const next = stepWork(it.date, 1);
   return next > TODAY ? next : TODAY;
 }
 const mineOf = driverId => it => driverId === undefined || it.driver === driverId;
@@ -1440,13 +1461,13 @@ function pastDays(yoi){
 // 日付を選んだら、選び直すまで動かさない（配送状況と行き来しても、0時を過ぎても。S.a.ydate＝選んだ日、空なら最初の日）
 // 配送状況＝その日に届ける分のうち、宵積を除いたもの。ドライバーのスマホの「納品」には、前の日に積んだ宵積も入る
 const yoiPage = () => S.a.page === 'yoi';
-const boardDate = (y = yoiPage()) => y ? (S.a.ydate || yoiFirst()) : S.a.date;
+const boardDate = (y = yoiPage()) => y ? (S.a.ydate || yoiFirst()) : S.a.date === TODAY ? firstDay() : S.a.date;
 const onBoard = (x, y = yoiPage()) => isYoi(x) === !!y;
 const boardStops = (date, y = yoiPage()) => y ? yoiStops(date) : stopsOf(date, undefined, i => onBoard(i, false));
 // もう積んで、これから届ける（今日届ける）宵積の、積んだ日。なければ空
 const yoiOut = () => [...S.items, ...S.canceled].filter(i => isYoi(i) && i.date < TODAY && dueOf(i) >= TODAY).map(i => i.date).sort().at(-1) || '';
-const YDAY = () => { const d = new Date(TODAY + 'T00:00:00'); d.setDate(d.getDate() - 1); return `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}`; };
-const yoiFirst = () => yoiOut() || YDAY();   // 月曜なら、土曜や金曜に積んだ分
+const YDAY = () => stepWork(TODAY, -1);   // 前の仕事の日
+const yoiFirst = () => yoiOut() || YDAY();   // 月曜なら、金曜（土曜にデータがあれば土曜）に積んだ分
 // 宵積の積み込みの照合：全部の行がそろった件数を出す
 const loadedRows = s => { if (!s.driver || s.date !== TODAY) return 0; const t = tallyOf('yoizumi', s.driver); return s.items.filter(r => !isPick(r) && ['done','over'].includes(LabelCheck.stateOf(r, t))).length; };
 const manName = s => s.items.filter(i => i.manual).every(isPick) ? '引取' : s.items.some(i => i.manual && isPick(i)) ? '手入力分と引取' : '手入力分';
@@ -1478,8 +1499,8 @@ function datePick(date){
   const yd = yoiPage() ? YDAY() : '', days = pastDays(yoiPage()).filter(x => x !== yd), op = (x, t) => `<option value="${x}" ${x === date ? 'selected' : ''}>${t}${fmtDate(x)}</option>`;
   // 明日より先の分（日付が先の引取など）も選べるようにする
   const later = [...new Set(S.items.filter(i => i.date > TOMORROW && isYoi(i) === yoiPage()).map(i => i.date))].sort();
-  const other = date !== yd && date !== TODAY && date !== TOMORROW && !days.includes(date) && !later.includes(date) ? op(date, '') : '';
-  return `<select id="board-date" class="${date === (yd ? yoiFirst() : TODAY) ? '' : 'moved'}" aria-label="${yoiPage() ? '宵積み状況' : '配送状況'}の日付">${yd ? op(yd, '昨日 ') : ''}${op(TODAY, '今日 ')}${op(TOMORROW, '明日 ')}${other}${later.length ? `<optgroup label="この先">${later.map(x => op(x, '')).join('')}</optgroup>` : ''}${days.length ? `<optgroup label="過去2週間">${days.map(x => op(x, '')).join('')}</optgroup>` : ''}</select>`;
+  const other = date !== yd && (date !== TODAY || !isWork(TODAY)) && date !== TOMORROW && !days.includes(date) && !later.includes(date) ? op(date, '') : '';
+  return `<select id="board-date" class="${date === (yd ? yoiFirst() : firstDay()) ? '' : 'moved'}" aria-label="${yoiPage() ? '宵積み状況' : '配送状況'}の日付">${yd ? op(yd, dayName(yd) || '前回 ') : ''}${isWork(TODAY) ? op(TODAY, '今日 ') : ''}${op(TOMORROW, dayName(TOMORROW))}${other}${later.length ? `<optgroup label="この先">${later.map(x => op(x, '')).join('')}</optgroup>` : ''}${days.length ? `<optgroup label="過去2週間">${days.map(x => op(x, '')).join('')}</optgroup>` : ''}</select>`;
 }
 /* ---------- 検索（荷主様だけ）：受注番号と得意先名（送り先名） ----------
    全角・半角、ひらがな・カタカナ、空白、株式会社などのちがいは気にしない */
@@ -1561,18 +1582,14 @@ function boardList(){
   ${cxBoard(date, yoi, past)}`;
 }
 /* ---------- 親：納品追加 ---------- */
-const blankAdd = () => ({date:S.a.date === TOMORROW ? TOMORROW : TODAY, driver:'', dest:'', code:'', addr1:'', addr2:'', tel:'', kind:'納品', site:'', by:'', kgX:'', lines:[{product:'', len:'', qty:'', kg:''}]});
+const blankAdd = () => ({date:S.a.date === TOMORROW ? TOMORROW : firstDay(), driver:'', dest:'', code:'', addr1:'', addr2:'', tel:'', kind:'納品', site:'', by:'', kgX:'', lines:[{product:'', len:'', qty:'', kg:''}]});
 const KINDS = [['納品','納品'],['納品直送','納品直送'],['宵積','宵積'],['引取','引取（納品時）'],['朝一','引取（朝一）']];
 const addYoi = k => k === '宵積' || k === '朝一', addPick = k => k === '引取' || k === '朝一';
 const addDay = kind => kind === '宵積' ? '積む日（届けるのは次の配送日）' : kind === '朝一' ? '宵積みに出す日（引取の前の配送日）' : kind === '引取' ? '引取日' : '配達日';
 /* ---------- 引取伝票のPDFから入力欄を埋める ---------- */
-// 朝一の引取を出す日＝引取日の前の配送日。前の日が日曜やデータのない土曜なら、その前の配送日
+// 朝一の引取を出す日＝引取日の前の仕事の日（土日祝は、データがなければとばす）
 function dayBefore(d){
-  const back = x => { const t = new Date(x + 'T00:00:00'); t.setDate(t.getDate() - 1); return `${t.getFullYear()}-${pad2(t.getMonth()+1)}-${pad2(t.getDate())}`; };
-  const has = new Set(S.items.map(i => i.date)), wd = x => new Date(x + 'T00:00:00').getDay();
-  let p = back(d);
-  if (wd(p) === 0 && !has.has(p)){ p = back(p); if (!has.has(p) && has.has(back(p))) p = back(p); }
-  return p;
+  return stepWork(d, -1);
 }
 // 会社名をくらべる形：株式会社などと空白を取り、「冨」と「富」は同じとみなす
 const coreName = n => String(n || '').normalize('NFKC').replace(/株式会社|有限会社|合同会社|\((株|有|同)\)/g, '').replace(/冨/g, '富').replace(/\s/g, '');
@@ -1623,7 +1640,7 @@ function aAdd(){
   ${pdfCard()}
   <div class="card stack" style="gap:14px">
     <div class="fgrid">
-      <label class="f"><span><span id="add-day">${addDay(f.kind)}</span> <span class="req">必須</span></span> <select class="inp" data-af="date">${f.date ? '' : '<option value="" selected>選んでください</option>'}${f.date && f.date !== TODAY && f.date !== TOMORROW ? `<option value="${f.date}" selected>${fmtDate(f.date)}</option>` : ''}<option value="${TODAY}" ${f.date===TODAY?'selected':''}>今日 ${fmtDate(TODAY)}</option><option value="${TOMORROW}" ${f.date===TOMORROW?'selected':''}>明日 ${fmtDate(TOMORROW)}</option></select></label>
+      <label class="f"><span><span id="add-day">${addDay(f.kind)}</span> <span class="req">必須</span></span> <select class="inp" data-af="date">${f.date ? '' : '<option value="" selected>選んでください</option>'}${f.date && (f.date !== TODAY || !isWork(TODAY)) && f.date !== TOMORROW ? `<option value="${f.date}" selected>${fmtDate(f.date)}</option>` : ''}${isWork(TODAY) ? `<option value="${TODAY}" ${f.date===TODAY?'selected':''}>今日 ${fmtDate(TODAY)}</option>` : ''}<option value="${TOMORROW}" ${f.date===TOMORROW?'selected':''}>${dayName(TOMORROW)}${fmtDate(TOMORROW)}</option></select></label>
       ${isShipper() ? '<div class="f">担当ドライバー<div class="k" style="padding:10px 0">運送会社が決めます</div></div>' : `<label class="f">担当ドライバー<select class="inp" data-af="driver"><option value="">あとで決める（未割り当て）</option>${S.drivers.map(d=>`<option value="${d.id}" ${f.driver===d.id?'selected':''}>${esc(d.name)}</option>`).join('')}</select></label>`}
       <label class="f">区分<select class="inp" data-af="kind">${f.kind ? '' : '<option value="" selected>選んでください</option>'}${KINDS.map(([k, t])=>`<option value="${k}" ${f.kind===k?'selected':''}>${t}</option>`).join('')}</select></label>
       ${addPick(f.kind) || f.pdf ? inp('kgX','付属の重さ(kg)','例 280') : ''}
@@ -1669,7 +1686,7 @@ function saveAdd(){
   lines.forEach((l, i) => added.push({id:`${uid}-${i+1}`, date:f.date, order:l.order || order, line:l.line || i+1, dest:f.dest.trim(), code:f.code || '', site:f.site.trim(), by:f.by.trim(), addr1:f.addr1.trim(), addr2:f.addr2.trim(), tel:f.tel.trim(), kind:addYoi(f.kind) ? '宵積' : f.kind, area:'', mat:l.mat || '', thick:l.thick || '', color:l.color || '', product:l.product.trim(), len:num(l.len), qty:num(l.qty), kg:num(l.kg) + (i ? 0 : kgX), ...(pk ? {pickup:true, cs:l.cs || 0, kgX:i ? 0 : kgX, src:f.pdf ? 'pdf' : ''} : {}), driver:isShipper() ? '' : f.driver, status:'配送中', doneAt:'', manual:true, ...(CL() ? {manualBy:Cloud.email} : {})}));
   S.items.push(...added); if (CL()) Cloud.setItems(added);
   if (pk) savePlace(added[0]);
-  toast(`${f.dest.trim()} を${f.date===TODAY?'今日':f.date===TOMORROW?'明日':fmtDate(f.date)}の${addYoi(f.kind) ? '宵積' : '配達リスト'}に追加しました`);
+  toast(`${f.dest.trim()} を${f.date===TODAY?'今日':f.date===shiftDay(TODAY, 1)?'明日':fmtDate(f.date)}の${addYoi(f.kind) ? '宵積' : '配達リスト'}に追加しました`);
   S.a.driver = 'all'; S.a.add = null; S.a.pdf = null;
   if (addYoi(f.kind)){ S.a.page = 'yoi'; S.a.ydate = f.date; } else { S.a.date = f.date; S.a.page = 'board'; }
 }
@@ -1809,7 +1826,7 @@ const chatFrom = () => isShipper() ? Cloud.email : (S.view === 'admin' || (CL() 
 function renderAdmin(){
   if (isShipper() ? !SHIPPER_PAGES.includes(S.a.page) : CL() && S.a.page === 'import') S.a.page = 'board';
   const showP = p => !CL() || (isShipper() ? SHIPPER_PAGES.includes(p) : p !== 'import');
-  const unassigned = boardStops(S.a.date < TODAY ? TODAY : S.a.date, false).filter(s=>!s.driver).length, yo = yoiOut(), yUn = [...boardStops(TODAY, true), ...(yo ? boardStops(yo, true).filter(s => !s.done) : [])].filter(s=>!s.driver).length;
+  const unassigned = boardStops(S.a.date < TODAY ? firstDay() : boardDate(false), false).filter(s=>!s.driver).length, yo = yoiOut(), yUn = [...boardStops(TODAY, true), ...(yo ? boardStops(yo, true).filter(s => !s.done) : [])].filter(s=>!s.driver).length;
   const page = {board:aBoard, yoi:aBoard, add:aAdd, chat:()=>`<h2>連絡チャット</h2><div class="k">ドライバーのスマホのホームに出るチャットと同じものです。${isShipper() ? `「荷主様（${esc(Cloud.name)}）」` : '「管理」'}として送信します。</div>${chatBox(chatMe(), true)}`, import:aImport, records:aRecords, master:aMaster}[S.a.page]();
   return `<div class="admin">
     <nav class="side" aria-label="管理メニュー"><div class="brand">前陸運送 運行管理</div>
@@ -1873,11 +1890,9 @@ async function readCSV(file){
 }
 const pad2d = n => String(n).padStart(2, '0');
 const localDate = d => `${d.getFullYear()}-${pad2d(d.getMonth() + 1)}-${pad2d(d.getDate())}`;
-// 今日＝本当の今日。明日＝今日より後で、データにあるいちばん近い納期（なければ暦の明日）
+// 今日＝本当の今日。明日＝次の仕事の日（土日祝は、データがなければとばす）
 function useRealDates(){
-  const now = new Date(), t = localDate(now), next = new Date(now); next.setDate(next.getDate() + 1);
-  const ds = [...new Set(S.items.map(i => i.date))].sort();
-  TODAY = t; TOMORROW = ds.find(d => d > t) || localDate(next);
+  TODAY = localDate(new Date()); TOMORROW = stepWork(TODAY, 1);
   S.d.date = TODAY;
 }
 // 取り込んだCSV（振り分け・完了も含む）は、この端末のブラウザの中だけに保存する（Firebaseにつないだらそちらへ）
@@ -2135,7 +2150,7 @@ app.addEventListener('click', e => {
   else if (a === 'apage'){
     if (b.dataset.page !== S.a.page && ['board','yoi'].includes(b.dataset.page)){ S.a.driver = 'all'; S.a.q = ''; qAuto(); }
     if (b.dataset.page === 'add' && S.a.add && !S.a.add.dest && !S.a.add.lines.some(l => l.product)) S.a.add = null;   // まだ何も書いていなければ、新しく始める
-    if (b.dataset.yoi) Object.assign(S.a.add || (S.a.add = blankAdd()), {kind:'宵積', date:TODAY});   // 宵積み状況からの追加は、宵積・今日積む分から始める
+    if (b.dataset.yoi) Object.assign(S.a.add || (S.a.add = blankAdd()), {kind:'宵積', date:firstDay()});   // 宵積み状況からの追加は、宵積・今日積む分から始める
     S.a.page = b.dataset.page; S.a.confirmDel = null; S.a.split = null; S.a.cx = null; if (S.a.page === 'import' && S.a.importResult?.applied) S.a.importResult = null; }
   else if (a === 'rectab'){ S.a.recTab = b.dataset.t; }
   else if (a === 'stamp'){ doStamp(b.dataset.coll, [b.dataset.id], true); }
@@ -2180,7 +2195,7 @@ app.addEventListener('click', e => {
 if (window.matchMedia('(min-width: 1000px)').matches && location.hash === '#admin') S.view = 'admin';
 // 本番：Firebaseにログインして共有データで動く。?demo を付けたときだけ、ログインなしのダミーデータで動く
 if (window.Cloud && window.FIREBASE_CONFIG && !/[?&]demo\b/.test(location.search)){
-  Cloud.start({S, render, toast, get TODAY(){ return TODAY; }, get TOMORROW(){ return TOMORROW; }, setDates(t, tm){ TODAY = t; TOMORROW = tm; KEEP_FROM = addMonths(t, -36); }, pruneMaint, stopKey, dueOf, chatPost});
+  Cloud.start({S, render, toast, get TODAY(){ return TODAY; }, get TOMORROW(){ return TOMORROW; }, setDates(t, tm){ TODAY = t; TOMORROW = tm; KEEP_FROM = addMonths(t, -36); }, pruneMaint, stopKey, dueOf, stepWork, firstDay, chatPost});
 } else render();
 })();
 </script>
