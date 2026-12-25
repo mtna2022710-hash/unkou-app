@@ -343,6 +343,13 @@ td select.unassigned{border-color:var(--bad);color:var(--bad)}
 .wrap:has(.admin) .seg button{font-size:16px;padding:9px 16px}
 .wrap:has(.admin) .tag-demo{font-size:14px;padding:4px 10px}
 .wrap:has(.admin) .switch .note,.wrap:has(.admin) #me-wrap select{font-size:15px}
+/* 管理・荷主のPC画面は、全部を同じ割合で大きくする（1.1＝1割増し）。幅1360px未満の画面は、表の右端が隠れるので今までの大きさのまま */
+@media (min-width:1360px){
+  .admin,.wrap:has(.admin) .switch{zoom:1.1;max-width:calc(max(1440px,720px + 50vw) / 1.1)}
+  .admin .dcards{grid-template-columns:repeat(auto-fill,minmax(245px,1fr))}
+  .admin th,.admin td{padding:14px 11px}
+  .admin a.dtel{font-size:18.5px;white-space:nowrap}   /* 電話番号は1行に収める */
+}
 @media (max-width:860px){
   .admin{grid-template-columns:minmax(0,1fr)}
   .admin .bigq .inp{font-size:17px;padding:14px 76px 14px 46px} .admin .bigq .inp:placeholder-shown{padding-right:12px} .bigq svg{left:14px;width:22px;height:22px}
