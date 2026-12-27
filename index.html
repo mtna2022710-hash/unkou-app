@@ -634,7 +634,7 @@ function dataDays(){   // データがある日（キャンセルになった分
     dueMemo = {i:S.items, n:S.items.length, c:S.canceled, days:[...new Set([...S.items, ...(S.canceled || [])].map(x => x.date))].sort()};
   return dueMemo.days;
 }
-/* 休みの日（2026-12-25 本人の決定）：土日祝は仕事がないので、日付の選択肢に出さない。
+/* 休みの日（2026-12-25 本人の決定）：土日祝と会社の休みは仕事がないので、日付の選択肢に出さない。
    土曜出勤などの例外は、その日のデータが入ったら仕事の日とみなす */
 const shiftDay = (d, n) => { const t = new Date(d + 'T00:00:00'); t.setDate(t.getDate() + n); return `${t.getFullYear()}-${pad2(t.getMonth()+1)}-${pad2(t.getDate())}`; };
 const holMemo = {};
@@ -648,7 +648,10 @@ function holidays(y){   // その年の祝日（今の法律の決まりで計�
   }
   return holMemo[y] = all;
 }
-const isOff = d => [0, 6].includes(new Date(d + 'T00:00:00').getDay()) || holidays(+d.slice(0, 4)).has(d);
+// 会社の休み（毎年）：[始まり, 終わり] の月日。年末年始は 12/29〜翌年1/4（2026-12-28 本人の決定）
+const CLOSED = [['12-29', '01-04']];
+const isClosed = d => { const m = d.slice(5); return CLOSED.some(([a, b]) => a <= b ? m >= a && m <= b : m >= a || m <= b); };
+const isOff = d => [0, 6].includes(new Date(d + 'T00:00:00').getDay()) || holidays(+d.slice(0, 4)).has(d) || isClosed(d);
 const isWork = d => !isOff(d) || dataDays().includes(d);
 const stepWork = (d, n) => { do d = shiftDay(d, n); while (!isWork(d)); return d; };   // 次（n=1）・前（n=-1）の仕事の日
 const firstDay = () => isWork(TODAY) ? TODAY : TOMORROW;   // 最初に出す日。今日が休みなら、次の仕事の日
