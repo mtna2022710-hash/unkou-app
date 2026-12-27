@@ -1009,6 +1009,7 @@ function dStamp(){
    輸送安全規則の記録項目：点呼をした人・受けた運転者・車両・日時・方法・アルコール検知器の使用と酒気帯びの有無・
    疾病／疲労／睡眠不足などの状況・日常点検（乗務前）・車両／道路／運行の状況（乗務後）・指示事項 */
 const canRollcall = () => canStamp('rollcalls');
+// アルコール検知器は必ず使うので選ばせず、いつも「使用」で残す（2026-12-28 本人の決定）
 const rcBlank = () => ({driver:'', vehicle:'', kind:'出庫', method:'対面', when:`${TODAY}T${now()}`, alcUsed:'使用', drunk:'', health:'', check:'', meter:'', road:'', instr:'', memo:'', photo:null});
 // 点呼のメーター：帰庫は今日の帰庫報告、出庫は前回の帰庫の数字を入れる。手で直したら（mTouched）触らない
 function rcAuto(f){
@@ -1029,7 +1030,7 @@ function rcForm(){
   return `
   <div class="rcform">
     <div class="fgrid">
-      <label class="f">運転者 <span class="req">必須</span><select class="inp" data-rf="driver"><option value="">選んでください</option>${ds.map(d=>`<option value="${d.id}" ${f.driver===d.id?'selected':''}>${esc(d.name)}</option>`).join('')}</select></label>
+      <label class="f"><span>運転者 <span class="req">必須</span></span><select class="inp" data-rf="driver"><option value="">選んでください</option>${ds.map(d=>`<option value="${d.id}" ${f.driver===d.id?'selected':''}>${esc(d.name)}</option>`).join('')}</select></label>
       <label class="f">車両<input class="inp" data-rf="vehicle" value="${esc(f.vehicle)}" placeholder="運転者を選ぶと入ります"></label>
       <label class="f">日時<input class="inp" data-rf="when" type="datetime-local" value="${esc(f.when)}"></label>
     </div>
@@ -1038,7 +1039,6 @@ function rcForm(){
       <div class="f">点呼の方法${opt('method',['対面','電話','IT点呼'])}</div>
     </div>
     <div class="fgrid">
-      <div class="f">アルコール検知器 <span class="req">必須</span>${opt('alcUsed',['使用','未使用'])}</div>
       <div class="f">酒気帯び <span class="req">必須</span>${opt('drunk',['なし','あり'])}</div>
       <div class="f">疾病・疲労・睡眠不足など <span class="req">必須</span>${opt('health',['良好','不調あり'])}</div>
       ${f.kind === '出庫' ? `<div class="f">日常点検 <span class="req">必須</span>${f.driver ? (r => `<small>${r ? `今日の記録 ${esc(r.date.slice(11))}：${esc(r.result)}` : '今日の日常点検の記録はまだありません'}</small>`)(dcToday(f.vehicle, f.driver)) : ''}${opt('check',['良好','要整備'])}</div>` : ''}
@@ -1053,12 +1053,12 @@ function rcForm(){
     <label class="f">アルコール検知器の写真 <small>あれば1枚（なくても記録できます）</small>
       <span class="photo" style="position:relative;max-width:360px">${f.photo ? `<img src="${f.photo}" alt="アルコール検知器の写真">` : `<span>タップして写真を撮る・選ぶ</span>`}<input id="rc-photo" type="file" accept="image/*" capture="environment"></span>
     </label>
-    <div class="k">点呼をした人：${CL() ? esc(Cloud.name) : ''}（${esc(stampPost('rollcalls') || '')}）として記録します</div>
+    <div class="k">点呼をした人：${CL() ? esc(Cloud.name) : ''}（${esc(stampPost('rollcalls') || '')}）として記録します。アルコール検知器は「使用」で残ります</div>
   </div>`;
 }
 function saveRollcall(){
   const f = S.rc; if (!f) return false;
-  const miss = [!f.driver && '運転者', !f.alcUsed && 'アルコール検知器', !f.drunk && '酒気帯び', !f.health && '疾病・疲労など', f.kind === '出庫' && !f.check && '日常点検'].filter(Boolean);
+  const miss = [!f.driver && '運転者', !f.drunk && '酒気帯び', !f.health && '疾病・疲労など', f.kind === '出庫' && !f.check && '日常点検'].filter(Boolean);
   if (miss.length){ toast(`${miss.join('・')}を入れてください`); return false; }
   const date = (f.when || `${TODAY}T${now()}`).replace('T', ' ').slice(0, 16);
   const rec = {date, driver:f.driver, vehicle:f.vehicle.trim(), kind:f.kind, method:f.method, alcUsed:f.alcUsed, drunk:f.drunk, alc:'', alcPhoto:!!f.photo,
