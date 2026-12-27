@@ -138,6 +138,7 @@ tr.bdetail td{background:var(--sunk);white-space:normal}
 table.rc tr.out td{background:var(--rc-out)} table.rc tr.in td{background:var(--rc-in)}
 table.rc td{border-bottom-color:var(--surface)} table.rc td .sub,table.rc td .k{color:var(--ink)}
 table.rc .seal{background:var(--surface)}
+table.rc td .trip{font-weight:700}
 table.rc .kind{background:var(--surface);box-shadow:inset 0 0 0 1.5px currentColor}
 .pill.p-alert{background:#C92A22;color:#fff}
 .admin table.rc td:nth-child(2),.admin table.rc td:nth-child(3),.admin table.rc td:nth-child(6),.admin table.rc td .sub{white-space:nowrap}
@@ -1779,7 +1780,7 @@ function aRecords(){
       : `<div class="k">点呼の記録は、役職に「運行管理者」「運行管理補助者」が付いている人がとれます（従業員・車両で付けられます）。</div>`;
     body = `${rcBox}<div class="row" style="gap:16px;flex-wrap:wrap"><span class="k">${rcs.length}件</span>${ng ? `<span class="pill p-warn">体調・点検で注意 ${ng}件</span>` : ''}${bulk('rollcalls', rcs)}</div>
     <div class="tblwrap"><table class="rc"><thead><tr><th>日時</th><th>ドライバー</th><th>車両</th><th>区分</th><th>方法</th><th>アルコール</th><th>健康・睡眠</th><th>日常点検</th><th class="num">メーター</th><th>指示事項・状況</th><th>確認印</th></tr></thead>
-    <tbody>${rcs.map(r => `<tr class="${r.kind === '出庫' ? 'out' : 'in'}"><td>${esc(ymd(r.date))}</td><td>${name(r.driver)}</td><td>${esc(r.vehicle)}</td><td>${r.kind === '出庫' ? '<span class="pill p-info kind">出庫</span>' : '<span class="pill p-bad kind">帰庫</span>'}</td><td>${esc(r.method || '—')}</td><td>${r.drunk === 'あり' ? '<span class="pill p-alert">酒気帯びあり</span>' : r.drunk === 'なし' ? '酒気帯びなし' : ''}${r.alcUsed ? `<span class="sub">検知器 ${esc(r.alcUsed)}</span>` : ''}${r.photoId && CL() ? `<button class="mini" style="margin-top:4px" data-cact="photo" data-id="${esc(r.photoId)}">写真を見る</button>` : (!r.drunk && r.alcPhoto) ? '写真あり' : (!r.drunk ? esc(r.alc || '—') : '')}</td><td>${r.health === '良好' ? '良好' : `<span class="pill p-warn">${esc(r.health)}</span>`}</td><td>${r.kind === '出庫' ? (r.check === '要整備' ? '<span class="pill p-warn">要整備</span>' : esc(r.check || '—')) : ''}</td><td class="num">${r.meter ? Number(r.meter).toLocaleString() + ' km' : ''}</td><td style="white-space:normal;min-width:8em">${[r.road && `状況：${r.road}`, r.instr && `指示：${r.instr}`, r.memo].filter(Boolean).map(esc).join('<br>')}</td><td>${stampCell('rollcalls', r)}${r.stamp && taker('rollcalls', r) && r.stamp.by !== r.by ? `<span class="sub">点呼：${esc(r.byName)}</span>` : ''}</td></tr>`).join('') || '<tr><td colspan="11" style="text-align:center;color:var(--muted)">この期間の点呼はありません</td></tr>'}</tbody></table></div>`;
+    <tbody>${rcs.map(r => `<tr class="${r.kind === '出庫' ? 'out' : 'in'}"><td>${esc(ymd(r.date))}</td><td>${name(r.driver)}</td><td>${esc(r.vehicle)}</td><td>${r.kind === '出庫' ? '<span class="pill p-info kind">出庫</span>' : '<span class="pill p-bad kind">帰庫</span>'}</td><td>${esc(r.method || '—')}</td><td>${r.drunk === 'あり' ? '<span class="pill p-alert">酒気帯びあり</span>' : r.drunk === 'なし' ? '酒気帯びなし' : ''}${r.alcUsed ? `<span class="sub">検知器 ${esc(r.alcUsed)}</span>` : ''}${r.photoId && CL() ? `<button class="mini" style="margin-top:4px" data-cact="photo" data-id="${esc(r.photoId)}">写真を見る</button>` : (!r.drunk && r.alcPhoto) ? '写真あり' : (!r.drunk ? esc(r.alc || '—') : '')}</td><td>${r.health === '良好' ? '良好' : `<span class="pill p-warn">${esc(r.health)}</span>`}</td><td>${r.kind === '出庫' ? (r.check === '要整備' ? '<span class="pill p-warn">要整備</span>' : esc(r.check || '—')) : ''}</td><td class="num">${r.meter ? Number(r.meter).toLocaleString() + ' km' : ''}${tripCell(r)}</td><td style="white-space:normal;min-width:8em">${[r.road && `状況：${r.road}`, r.instr && `指示：${r.instr}`, r.memo].filter(Boolean).map(esc).join('<br>')}</td><td>${stampCell('rollcalls', r)}${r.stamp && taker('rollcalls', r) && r.stamp.by !== r.by ? `<span class="sub">点呼：${esc(r.byName)}</span>` : ''}</td></tr>`).join('') || '<tr><td colspan="11" style="text-align:center;color:var(--muted)">この期間の点呼はありません</td></tr>'}</tbody></table></div>`;
   } else if (tab === 'daily'){
     const dcs = S.dailychecks.filter(inRange), ng = dcs.filter(r => r.result === '異常あり').length, o = S.a.dcSet || new Set();
     body = `<div class="row" style="gap:16px;flex-wrap:wrap"><span class="k">${dcs.length}件・行を押すと全部の項目が見られます</span>${ng ? `<span class="pill p-bad">異常あり ${ng}件</span>` : ''}</div>
@@ -2053,6 +2054,17 @@ document.getElementById('me-wrap').addEventListener('click', e => {
 });
 document.getElementById('me-wrap').addEventListener('change', e => { if (e.target.id === 'me'){ S.me = e.target.value; render(); } });
 // その車両のいちばん新しい帰庫のメーター（帰庫報告か帰庫点呼）。before より後のものは見ない。出庫時メーターの自動入力に使う
+// 走行距離：帰庫のメーター − その回の出庫のメーター（同じ運転者・同じ車両。出庫は当日か前の日の、いちばん近いもの）。
+// 間に別の帰庫がある・どちらかの数字がないときは null（出さない）
+function tripKm(r){
+  if (r.kind !== '帰庫' || !r.meter) return null;
+  const d = new Date(r.date.slice(0,10) + 'T00:00:00'); d.setDate(d.getDate() - 1);
+  const from = `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}`;
+  const p = S.rollcalls.filter(x => x !== r && x.driver === r.driver && x.vehicle === r.vehicle && x.date <= r.date && x.date >= from && !(x.kind === '帰庫' && x.date === r.date))
+    .sort((a,b) => b.date.localeCompare(a.date) || (a.kind === '帰庫' ? 1 : -1))[0];
+  return p && p.kind === '出庫' && p.meter ? Number(r.meter) - Number(p.meter) : null;
+}
+function tripCell(r){ const k = tripKm(r); return k === null ? '' : `<span class="sub trip">${k < 0 || k > 1500 ? 'メーター要確認' : `走行距離 ${k.toLocaleString()} km`}</span>`; }
 function lastBack(vehicle, before){ return [...S.rollcalls.filter(r => r.kind === '帰庫' && r.vehicle === vehicle && r.meter), ...retLive(vehicle)].filter(r => !before || r.date <= before).sort((a,b) => b.date.localeCompare(a.date))[0] || null; }
 function goBack(){ const t = S.d.screen?.type; S.d.screen = t === 'complete' ? {type:'stop', key:S.d.screen.key} : t === 'mform' || t === 'mhist' ? {type:'maint'} : null; S.d.form = {}; }
 
