@@ -966,6 +966,10 @@ const stField = k => k === 'dcOp' ? 'stampOp' : 'stamp';                 // 印�
 const myPosts = () => CL() ? (Cloud.posts || []) : [];
 const canStamp = coll => myPosts().some(p => STAMP_BY[coll].includes(p));
 const stampPost = coll => POSTS.find(p => myPosts().includes(p) && STAMP_BY[coll].includes(p));
+// 点呼の印は、その点呼をした本人だけが押せる（2026-12-28 本人の決定。印の名前＝点呼した人になる）。
+// ドライバーが自分のスマホで入れた点呼（by がない）は、役職のある人なら押せる。どの記録も、自分が受けた分には押せない
+const taker = (coll, r) => coll === 'rollcalls' && r.by && r.by !== r.driver ? r.by : '';
+const mayStamp = (coll, r) => canStamp(coll) && r.driver !== Cloud.email && (!taker(coll, r) || taker(coll, r) === Cloud.email);
 function seal(st){
   const n = String(st.name || '').replace(/\s/g, ''), fs = n.length <= 3 ? 12 : n.length === 4 ? 10.5 : n.length === 5 ? 9 : 7.5;
   return `<span class="seal" role="img" aria-label="${esc(st.post)} ${esc(st.name)}の確認印"><span class="seal-in" style="font-size:${fs}px">${esc(n)}</span></span>`;
@@ -973,16 +977,16 @@ function seal(st){
 function stampCell(coll, r){
   const st = r[stField(coll)];
   if (st) return `<span class="stampc">${seal(st)}<span class="k">${esc(st.post)}<br>${esc(String(st.at || '').slice(5).replace('-','/'))}${CL() && st.by === Cloud.email ? ` <button class="mini-link" data-act="unstamp" data-coll="${coll}" data-id="${esc(r.id)}">取消</button>` : ''}</span></span>`;
-  if (canStamp(coll) && r.id && r.driver !== Cloud.email) return `<button class="mini stampbtn" data-act="stamp" data-coll="${coll}" data-id="${esc(r.id)}">印を押す</button>`;
-  return `<span class="k">${CL() && canStamp(coll) && r.driver === Cloud.email ? '未確認（自分の記録はほかの人が押す）' : '未確認'}</span>`;
+  if (r.id && mayStamp(coll, r)) return `<button class="mini stampbtn" data-act="stamp" data-coll="${coll}" data-id="${esc(r.id)}">印を押す</button>`;
+  return `<span class="k">${CL() && canStamp(coll) && r.driver === Cloud.email ? '未確認（自分の記録はほかの人が押す）' : taker(coll, r) ? `${esc(r.byName || '点呼した人')}の印待ち` : '未確認'}</span>`;
 }
 // まだ印のない記録（この画面に読み込んでいる分）
 const unstamped = coll => (S[stColl(coll)] || []).filter(r => !r[stField(coll)] && r.id && (coll !== 'maint' || r.date.slice(0,10) >= KEEP_FROM));
-const stampable = coll => unstamped(coll).filter(r => !CL() || r.driver !== Cloud.email);   // 自分の記録には押せない
+const stampable = coll => unstamped(coll).filter(r => !CL() || mayStamp(coll, r));   // 自分が押せる分だけ
 function doStamp(coll, ids, on){
   if (!CL() || !canStamp(coll)) return;
   const st = on ? {by:Cloud.email, name:Cloud.name, post:stampPost(coll), at:`${TODAY} ${now()}`} : null;
-  const fd = stField(coll), rs = ids.map(id => S[stColl(coll)].find(r => r.id === id)).filter(r => r && (on ? !r[fd] && r.driver !== Cloud.email : r[fd]?.by === Cloud.email));
+  const fd = stField(coll), rs = ids.map(id => S[stColl(coll)].find(r => r.id === id)).filter(r => r && (on ? !r[fd] && mayStamp(coll, r) : r[fd]?.by === Cloud.email));
   if (!rs.length) return;
   rs.forEach(r => { r[fd] = st; });
   Cloud.stamp(stColl(coll), rs.map(r => r.id), st, fd);
@@ -995,7 +999,7 @@ function dStamp(){
     ${list.length > 1 ? `<button class="btn block" data-act="stampall" data-coll="${coll}" data-ids="${esc(list.map(r => r.id).join(','))}" style="border-color:#C8302A;color:#C8302A">${list.length}件すべてに確認印を押す</button>` : ''}
     <div class="card" style="padding:4px 14px">${list.map(r => `<div class="log"><span>${row(r)}</span><span>${stampCell(coll, r)}</span></div>`).join('') || '<div class="log">未確認の記録はありません</div>'}</div>
     ${(done => done.length ? `<div class="section-t">${title}　自分が押した印（2日以内）</div><div class="card" style="padding:4px 14px">${done.map(r => `<div class="log"><span>${row(r)}</span><span>${stampCell(coll, r)}</span></div>`).join('')}</div>` : '')((S[stColl(coll)] || []).filter(r => r[stField(coll)]?.by === Cloud.email && String(r[stField(coll)].at) >= (d => (d.setDate(d.getDate() - 1), localDate(d)))(new Date(TODAY + 'T00:00:00'))))}`; };
-  return `<div class="k">印には「${esc(Cloud.name)}」（従業員の登録の氏名）が入ります。押した印は、自分の分だけ取り消せます。自分の記録には押せません（ほかの管理者が押します）。</div>
+  return `<div class="k">印には「${esc(Cloud.name)}」（従業員の登録の氏名）が入ります。押した印は、自分の分だけ取り消せます。自分の記録には押せません（ほかの管理者が押します）。管理者がとった点呼は、点呼した本人だけが押せます。</div>
   ${sec('rollcalls', '点呼', r => `<b>${esc(r.date.slice(5).replace('-','/'))} ${name(r.driver)}</b> ${r.kind === '出庫' ? '<span class="pill p-info">出庫</span>' : '<span class="pill p-bad">帰庫</span>'}<br><span class="k">${esc(r.vehicle)}・体調 ${esc(r.health)}${r.kind === '出庫' ? `・点検 ${esc(r.check || '—')}` : ''}${r.meter ? `・${Number(r.meter).toLocaleString()}km` : ''}</span>${r.photoId ? `<br><button class="mini" data-cact="photo" data-id="${esc(r.photoId)}">アルコールの写真を見る</button>` : ''}`)}
   ${['dcOp','dcMt'].map(k => sec(k, k === 'dcOp' ? '日常点検（運行管理者の印）' : '日常点検（整備管理者の印）', r => `<b>${esc(r.date.slice(5).replace('-','/'))} ${name(r.driver)}</b> ${dcPill(r)}<br><span class="k">${esc(r.vehicle)}</span>${dcBad(r)}`)).join('')}
   ${sec('maint', '整備記録', r => `<b>${esc(r.date.slice(0,10).replace(/-/g,'/'))} ${name(r.driver)}</b><br><span class="k">${esc(r.vehicle)}・${esc(maintName(r))}・${esc(maintNote(r))}</span>`)}`;
@@ -1763,7 +1767,7 @@ function aRecords(){
   const dueAll = S.vehicles.reduce((a, v) => a + maintDue(v.no).length, 0);
   const nw = {}; Object.keys(NEWK).forEach(t => { nw[t] = t === tab ? 0 : newCount(t); }); markSeen(tab);
   const newPill = t => nw[t] ? ` <span class="pill p-new" style="padding:1px 8px" aria-label="新着${nw[t]}件">新着 ${nw[t]}</span>` : '';
-  const bulk = (coll, list) => { const u = list.filter(r => !r[stField(coll)] && r.id), m = u.filter(r => !CL() || r.driver !== Cloud.email); return u.length ? `<span class="pill p-warn">確認印まだ ${u.length}件</span>${canStamp(coll) && m.length > 1 ? `<button class="mini stampbtn" data-act="stampall" data-coll="${coll}" data-ids="${esc(m.map(r => r.id).join(','))}">表示中の未確認 ${m.length}件にまとめて押す</button>` : ''}` : ''; };
+  const bulk = (coll, list) => { const u = list.filter(r => !r[stField(coll)] && r.id), m = u.filter(r => !CL() || mayStamp(coll, r)); return u.length ? `<span class="pill p-warn">確認印まだ ${u.length}件</span>${canStamp(coll) && m.length > 1 ? `<button class="mini stampbtn" data-act="stampall" data-coll="${coll}" data-ids="${esc(m.map(r => r.id).join(','))}">自分が押せる ${m.length}件にまとめて押す</button>` : ''}` : ''; };
   const ymd = d => d.slice(5).replace('-','/');
   const name = id => esc(drv(id)?.name ?? id);
   let body = '';
@@ -1774,8 +1778,8 @@ function aRecords(){
         : `<button class="btn primary" style="align-self:flex-start" data-act="rcopen">＋ 点呼を記録する</button>`)
       : `<div class="k">点呼の記録は、役職に「運行管理者」「運行管理補助者」が付いている人がとれます（従業員・車両で付けられます）。</div>`;
     body = `${rcBox}<div class="row" style="gap:16px;flex-wrap:wrap"><span class="k">${rcs.length}件</span>${ng ? `<span class="pill p-warn">体調・点検で注意 ${ng}件</span>` : ''}${bulk('rollcalls', rcs)}</div>
-    <div class="tblwrap"><table class="rc"><thead><tr><th>日時</th><th>ドライバー</th><th>車両</th><th>区分</th><th>方法</th><th>アルコール</th><th>健康・睡眠</th><th>日常点検</th><th class="num">メーター</th><th>指示事項・状況</th><th>点呼した人</th><th>確認印</th></tr></thead>
-    <tbody>${rcs.map(r => `<tr class="${r.kind === '出庫' ? 'out' : 'in'}"><td>${esc(ymd(r.date))}</td><td>${name(r.driver)}</td><td>${esc(r.vehicle)}</td><td>${r.kind === '出庫' ? '<span class="pill p-info kind">出庫</span>' : '<span class="pill p-bad kind">帰庫</span>'}</td><td>${esc(r.method || '—')}</td><td>${r.drunk === 'あり' ? '<span class="pill p-alert">酒気帯びあり</span>' : r.drunk === 'なし' ? '酒気帯びなし' : ''}${r.alcUsed ? `<span class="sub">検知器 ${esc(r.alcUsed)}</span>` : ''}${r.photoId && CL() ? `<button class="mini" style="margin-top:4px" data-cact="photo" data-id="${esc(r.photoId)}">写真を見る</button>` : (!r.drunk && r.alcPhoto) ? '写真あり' : (!r.drunk ? esc(r.alc || '—') : '')}</td><td>${r.health === '良好' ? '良好' : `<span class="pill p-warn">${esc(r.health)}</span>`}</td><td>${r.kind === '出庫' ? (r.check === '要整備' ? '<span class="pill p-warn">要整備</span>' : esc(r.check || '—')) : ''}</td><td class="num">${r.meter ? Number(r.meter).toLocaleString() + ' km' : ''}</td><td style="white-space:normal;min-width:8em">${[r.road && `状況：${r.road}`, r.instr && `指示：${r.instr}`, r.memo].filter(Boolean).map(esc).join('<br>')}</td><td>${r.byName ? `${esc(r.byName)}<span class="sub">${esc(r.byPost || '')}</span>` : '<span class="k">本人入力</span>'}</td><td>${stampCell('rollcalls', r)}</td></tr>`).join('') || '<tr><td colspan="12" style="text-align:center;color:var(--muted)">この期間の点呼はありません</td></tr>'}</tbody></table></div>`;
+    <div class="tblwrap"><table class="rc"><thead><tr><th>日時</th><th>ドライバー</th><th>車両</th><th>区分</th><th>方法</th><th>アルコール</th><th>健康・睡眠</th><th>日常点検</th><th class="num">メーター</th><th>指示事項・状況</th><th>確認印</th></tr></thead>
+    <tbody>${rcs.map(r => `<tr class="${r.kind === '出庫' ? 'out' : 'in'}"><td>${esc(ymd(r.date))}</td><td>${name(r.driver)}</td><td>${esc(r.vehicle)}</td><td>${r.kind === '出庫' ? '<span class="pill p-info kind">出庫</span>' : '<span class="pill p-bad kind">帰庫</span>'}</td><td>${esc(r.method || '—')}</td><td>${r.drunk === 'あり' ? '<span class="pill p-alert">酒気帯びあり</span>' : r.drunk === 'なし' ? '酒気帯びなし' : ''}${r.alcUsed ? `<span class="sub">検知器 ${esc(r.alcUsed)}</span>` : ''}${r.photoId && CL() ? `<button class="mini" style="margin-top:4px" data-cact="photo" data-id="${esc(r.photoId)}">写真を見る</button>` : (!r.drunk && r.alcPhoto) ? '写真あり' : (!r.drunk ? esc(r.alc || '—') : '')}</td><td>${r.health === '良好' ? '良好' : `<span class="pill p-warn">${esc(r.health)}</span>`}</td><td>${r.kind === '出庫' ? (r.check === '要整備' ? '<span class="pill p-warn">要整備</span>' : esc(r.check || '—')) : ''}</td><td class="num">${r.meter ? Number(r.meter).toLocaleString() + ' km' : ''}</td><td style="white-space:normal;min-width:8em">${[r.road && `状況：${r.road}`, r.instr && `指示：${r.instr}`, r.memo].filter(Boolean).map(esc).join('<br>')}</td><td>${stampCell('rollcalls', r)}${r.stamp && taker('rollcalls', r) && r.stamp.by !== r.by ? `<span class="sub">点呼：${esc(r.byName)}</span>` : ''}</td></tr>`).join('') || '<tr><td colspan="11" style="text-align:center;color:var(--muted)">この期間の点呼はありません</td></tr>'}</tbody></table></div>`;
   } else if (tab === 'daily'){
     const dcs = S.dailychecks.filter(inRange), ng = dcs.filter(r => r.result === '異常あり').length, o = S.a.dcSet || new Set();
     body = `<div class="row" style="gap:16px;flex-wrap:wrap"><span class="k">${dcs.length}件・行を押すと全部の項目が見られます</span>${ng ? `<span class="pill p-bad">異常あり ${ng}件</span>` : ''}</div>
