@@ -66,7 +66,8 @@ service cloud.firestore {
     // 点呼は運行管理者・運行管理補助者がとる（自分の名前で・自分以外の運転者の分）
     function rollcaller() { return hasPost(['運行管理者', '運行管理補助者']); }
     // 荷主の事務も見るだけできる（一時的な処置 2026-12-28。やめる時は || isShipper() を消す）
-    match /rollcalls/{id} { allow read: if isAdmin() || isDriver() || isShipper(); allow create: if isAdmin() || (rollcaller() && request.resource.data.by == email() && request.resource.data.driver != email()); allow update: if isAdmin() || stampOnly(['運行管理者', '運行管理補助者']); allow delete: if isAdmin(); }
+    // ドライバーが自分の点呼を自分の名前で入れる（一時的な処置 2026-12-28。やめる時は create の || (isDriver() …) を消す）。印は付けて出せない
+    match /rollcalls/{id} { allow read: if isAdmin() || isDriver() || isShipper(); allow create: if isAdmin() || (rollcaller() && request.resource.data.by == email() && request.resource.data.driver != email()) || (isDriver() && request.resource.data.driver == email() && request.resource.data.by == email() && !('stamp' in request.resource.data)); allow update: if isAdmin() || stampOnly(['運行管理者', '運行管理補助者']); allow delete: if isAdmin(); }
     match /fuels/{id}     { allow read: if isAdmin() || isDriver(); allow create: if addOwn(); allow update, delete: if isAdmin(); }
     match /reports/{id}   { allow read: if isAdmin() || isDriver(); allow create: if addOwn(); allow update, delete: if isAdmin(); }
     match /maint/{id}     { allow read: if isAdmin() || isDriver(); allow create: if addOwn(); allow update: if isAdmin() || stampOnly(['整備管理者', '整備管理補助者']); allow delete: if isAdmin(); }
