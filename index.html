@@ -1049,7 +1049,7 @@ function rcForm(){
     </div>
     ${f.drunk === 'あり' ? `<div class="alert">${I.warn}<div>酒気帯びありの場合は乗務させないでください。</div></div>` : ''}
     <div class="fgrid">
-      ${f.kind === '中間' ? '' : `<label class="f">メーター（km）<small id="rc-note">${esc(mNote)}</small><input class="inp" id="rc-meter" data-rf="meter" inputmode="numeric" value="${esc(f.meter)}" placeholder="例 123456"></label>`}
+      ${f.kind === '中間' ? '' : `<label class="f">${f.kind}時メーター（km）<small id="rc-note">${esc(mNote)}</small><input class="inp" id="rc-meter" data-rf="meter" inputmode="numeric" value="${esc(f.meter)}" placeholder="例 123456"></label>`}
       ${f.kind === '帰庫' ? `<label class="f">車両・道路・運行の状況<input class="inp" data-rf="road" value="${esc(f.road)}" placeholder="例 異常なし"></label>` : ''}
       <label class="f">指示事項<input class="inp" data-rf="instr" value="${esc(f.instr)}" placeholder="例 雨のため速度控えめに"></label>
       <label class="f">その他<input class="inp" data-rf="memo" value="${esc(f.memo)}" placeholder="（あれば）"></label>
