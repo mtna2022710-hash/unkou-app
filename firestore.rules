@@ -78,8 +78,9 @@ service cloud.firestore {
     match /dailychecks/{id} { allow read: if isAdmin() || isDriver(); allow create: if addOwn(); allow update: if isAdmin() || stampField(['運行管理者', '運行管理補助者'], 'stampOp') || stampOnly(['整備管理者', '整備管理補助者']); allow delete: if isAdmin(); }
 
     // アルコール検知器の写真：見られるのは管理者・運行管理者（補助者）と撮った本人だけ。1枚1MB未満
+    // 荷主の事務は検知器の写真（kind が alc）だけ（一時的な処置 2026-12-28。やめる時は次の || (isShipper() …) を消す）
     match /photos/{id} {
-      allow read: if isAdmin() || (isDriver() && resource.data.driver == email()) || hasPost(['運行管理者', '運行管理補助者']);
+      allow read: if isAdmin() || (isShipper() && (resource == null || resource.data.get('kind', '') == 'alc')) || (isDriver() && resource.data.driver == email()) || hasPost(['運行管理者', '運行管理補助者']);
       allow create: if (addOwn() || rollcaller()) && request.resource.data.data is string && request.resource.data.data.size() < 1000000;
       allow update, delete: if isAdmin();
     }
