@@ -162,19 +162,21 @@ function enter() {
     rerender();
   }, e => A.toast('照合の記録を読み込めません：' + errText(e))));
 
-  // 点呼・給油・報告・点検（荷主の事務は見ない）
-  if (C.role !== 'shipper') {
+  // 点呼・給油・報告・点検（荷主の事務は点呼だけ。一時的な処置 2026-12-28）
+  {
     const byDate = (a, b) => String(b.date).localeCompare(String(a.date));
     const rec = (coll, q, after) => unsubs.push(q.onSnapshot(qs => {
       S[coll] = qs.docs.map(d => ({ ...d.data(), id: d.id })).sort(byDate);
       if (after) after(); rerender();
     }, e => A.toast('記録を読み込めません：' + errText(e))));
     rec('rollcalls', db.collection('rollcalls').where('date', '>=', daysAgo(REC_DAYS)));
+    if (C.role !== 'shipper') {
     rec('fuels', db.collection('fuels').where('date', '>=', daysAgo(REC_DAYS)));
     rec('reports', db.collection('reports').where('date', '>=', daysAgo(REC_DAYS)));
     rec('dailychecks', db.collection('dailychecks').where('date', '>=', daysAgo(REC_DAYS)));
     rec('returns', db.collection('returns').where('date', '>=', daysAgo(REC_DAYS)));
     rec('maint', db.collection('maint'), () => A.pruneMaint());
+    }
   }
   // 連絡チャット（荷主の事務も入る）
   unsubs.push(db.collection('chat').orderBy('at', 'desc').limit(CHAT_MAX).onSnapshot(qs => {
